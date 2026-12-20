@@ -352,9 +352,29 @@ export function createAgentBridge({ compactionLive = null, dataDir, componentsDi
     return { available: canProtectContext(), protectedIds: sessionId ? requestIds.filter(id => isProtectedRequest(protectionIndex, sessionId, id)) : [] };
   }
 
+  /** The running Harness's own record of a session (records of type 'event'), or null when it is not running or does not answer. Never starts it. */
+  function liveRecords(sessionId, maxMessages = 200) {
+    const runtime = rt?.hp.running ? rt : null;
+    if (!runtime) return Promise.resolve(null);
+    return new Promise(resolve => {
+      let stream = null;
+      const done = value => { clearTimeout(timer); try { stream?.close(); } catch { /* closed */ } resolve(value); };
+      const timer = setTimeout(() => done(null), 5000);
+      try {
+        stream = runtime.gw.openStream('session/follow', { request: { address: { kind: 'session', sessionId }, maxMessages } }, {
+          onItem(item) { if (item.type === 'snapshot') done(item.records ?? []); },
+          onError() { done(null); },
+          onEnd() { done(null); },
+        });
+      } catch { done(null); }
+    });
+  }
+
   async function compactions(chatId, requestIds) {
     const sessionId = sessionMap[chatId]?.sessionId;
-    return sessionId ? readCompactions(home, sessionId, requestIds) : [];
+    if (!sessionId) return [];
+    const records = await liveRecords(sessionId);
+    return readCompactions(home, sessionId, requestIds, records?.filter(record => record.type === 'event').map(record => record.event) ?? null);
   }
 
   /** A report from the context plugin: which chat it is about and what to show, or null (a helper agent's own session, or no report). */

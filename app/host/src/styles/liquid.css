@@ -7139,9 +7139,32 @@ input[type='checkbox']:checked,
   font-size: var(--st-fs-sm);
 }
 
-/* The summary while it is written, in the sidebar. */
-.compaction-panel .plan__head,
-.compaction-panel .plan__goal { padding-left: 20px; padding-right: 20px; }
-.compaction-panel h3 { margin: 0 0 8px; font-size: var(--st-fs-sm); color: var(--st-ink-muted); }
-.compaction-panel__reasoning { margin-bottom: 20px; color: var(--st-ink-muted); font-size: var(--st-fs-sm); }
+/* The summary while it is written, in the sidebar. Its own rules: the Time-skip panel's stylesheet loads only with that panel. */
+.compaction-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+}
+.compaction-panel .plan__head { padding: 16px 24px 4px; flex-wrap: wrap; }
+.compaction-panel .plan__goal { padding: 0 24px 12px; border-bottom: 1px solid var(--st-line-soft); }
+.compaction-panel__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 24px 32px;
+  font-size: var(--st-fs-sm);
+  line-height: 1.55;
+}
+.compaction-panel__scroll :is(h1, h2) { margin: 20px 0 8px; font-size: var(--st-fs-md); }
+.compaction-panel__scroll :is(h3, h4) { margin: 16px 0 6px; font-size: var(--st-fs-sm); }
+.compaction-panel__scroll > section > :first-child, .compaction-panel__scroll > section > :first-child > :first-child { margin-top: 0; }
+.compaction-panel h3 { color: var(--st-ink-muted); }
+.compaction-panel__reasoning { margin-bottom: 20px; color: var(--st-ink-muted); }
 .compaction-panel__reasoning p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compaction-marker__body :is(h1, h2) { margin: 16px 0 6px; font-size: var(--st-fs-md); }
+.compaction-marker__body :is(h3, h4) { margin: 12px 0 4px; font-size: var(--st-fs-sm); }

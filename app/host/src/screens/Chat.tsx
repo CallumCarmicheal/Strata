@@ -118,13 +118,18 @@ export function ChatScreen() {
         return () => { active = false; };
     }, [protectionKey, protectionIdsKey, streaming]);
     const [compactions, setCompactions] = useState<{ sessionId: string; items: Compaction[] } | null>(null);
+    const compactionDone = useLiveCompaction(session?.id)?.phase === 'done';
     useEffect(() => {
+        if (streaming || !protectionKey) return;
         let active = true;
-        if (!streaming && protectionKey) void api.post<{ compactions: Compaction[] }>('/api/chat/compactions', {
+        const ask = () => void api.post<{ compactions: Compaction[] }>('/api/chat/compactions', {
             sessionId: protectionKey, requestIds: protectionIdsKey.split(',').map(id => id.replace(/:assistant$/, '')),
         }).then(view => { if (active) setCompactions({ sessionId: protectionKey, items: view.compactions }); }).catch(() => {});
-        return () => { active = false; };
-    }, [protectionKey, protectionIdsKey, streaming, messageCount]);
+        // A summary the Harness has just written can take a moment to be recorded.
+        ask();
+        const timers = [2000, 8000].map(ms => setTimeout(ask, ms));
+        return () => { active = false; timers.forEach(clearTimeout); };
+    }, [protectionKey, protectionIdsKey, streaming, messageCount, compactionDone]);
     const compactionsAfter = useMemo(() => placeCompactions(compactions?.sessionId === protectionKey ? compactions.items : [], session?.messages ?? [], promptIds),
         [compactions, protectionKey, session?.messages, promptIds]);
     const toggleProtected = useCallback(async (requestId: string, enabled: boolean) => {

@@ -39,7 +39,7 @@ export function CompactionPanel({ view, onOpenLink }: { view: LiveCompaction; on
             {view.sourceTokens ? tr('About {0} tokens to condense.', [tokens(view.sourceTokens)]) : null}
             {view.request > 1 ? ` ${tr('Request {0}: the chat is summarized in pieces.', [view.request])}` : ''}
         </p>
-        <div className="ts-scroll" ref={scroller} onScroll={e => {
+        <div className="compaction-panel__scroll" ref={scroller} onScroll={e => {
             const el = e.currentTarget;
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         }}>
