@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startScriptedWorker } from './helpers/scripted-worker.mjs';
 import { resolveHarness } from '../server/agent/harness-runtime.mjs';
+import { protectionAvailable } from '../server/agent/context-protection.mjs';
+import { parseContextProtection } from '../src/lib/context-protection.ts';
 
 const HARNESS = process.env.STRATA_HARNESS_DIR;
 const skip = !HARNESS || !resolveHarness({ env: process.env }).ok ? 'STRATA_HARNESS_DIR is not set to a built Harness' : false;
@@ -92,6 +94,27 @@ test('status names the component and the routes, and carries no secret', { skip 
   assert.equal(status.harness.version, '0.2.1-alpha.3');
   assert.ok(status.routes.some(r => r.kind === 'api' && r.modelId === 'cloud-model'));
   assert.ok(!JSON.stringify(status).includes('sk-host-test'));
+});
+
+test('the running host admits the slash-modified prompt verbatim and manages its protection', {
+  skip: !protectionAvailable(HARNESS) && 'Set STRATA_HARNESS_DIR to the patched bundle',
+}, async t => {
+  const s = await setup(t);
+  const sessionId = 'chat-context-protection-http';
+  const exact = 'SCRIPT:echo knowledge\n  # Knowledge base\n  With leading and trailing spaces.  \n';
+  const { text: message, protectContext } = parseContextProtection('/nocompact\n' + exact, false);
+  assert.equal(message, exact);
+  const frames = await s.host.chat({ sessionId, message, protectContext, remoteModel: s.remoteModel });
+  const requestId = frames.find(f => f.type === 'start' && f.agent)?.requestId;
+  assert.ok(requestId?.startsWith('strata-protected-'), JSON.stringify(frames));
+  const content = JSON.parse(s.worker.requests.findLast(request => request.directive === 'echo').raw).messages
+    .filter(row => row.role === 'user').map(row => row.content);
+  assert.ok(content.some(text => text === exact || Array.isArray(text) && text.map(item => item.text).join('') === exact));
+  assert.ok(!JSON.stringify(content).includes('/nocompact'));
+  const status = await s.host.post('/api/chat/context-protection', { sessionId, requestIds: [requestId] });
+  assert.deepEqual(status.body, { available: true, protectedIds: [requestId] });
+  const changed = await s.host.post('/api/chat/context-protection', { sessionId, requestId, protected: false });
+  assert.deepEqual(changed.body, { available: true, protectedIds: [] });
 });
 
 test('A03 over HTTP: the card waits for Approve, the answer reaches the Harness, the tool runs once', { skip }, async t => {

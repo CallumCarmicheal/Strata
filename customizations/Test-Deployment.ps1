@@ -1,0 +1,71 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$OriginalHarness,
+    [Parameter(Mandatory)][string]$StageRoot
+)
+$ErrorActionPreference = 'Stop'
+$script = Join-Path $PSScriptRoot 'CustomStrata.ps1'
+$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
+$root = Join-Path ([IO.Path]::GetTempPath()) ('strata-deployment-test-' + [guid]::NewGuid())
+$install = Join-Path $root 'install'
+$harness = Join-Path $install 'harness'
+$null = New-Item -Path (Join-Path $install 'host'), $harness -ItemType Directory -Force
+$hostPackage = Join-Path $install 'host/package.json'
+Set-Content -LiteralPath $hostPackage -Value "{`"version`":`"$($manifest.strataVersion)`"}" -Encoding utf8
+Set-Content -LiteralPath (Join-Path $install 'strata-desktop.exe') -Value 'Deployment test sentinel' -Encoding utf8
+foreach ($file in @('BUNDLE.json') + @($manifest.context.files.path) + @($manifest.context.files.packageFile)) {
+    $destination = Join-Path $harness $file
+    $null = New-Item -Path (Split-Path -Parent $destination) -ItemType Directory -Force
+    Copy-Item -LiteralPath (Join-Path $OriginalHarness $file) -Destination $destination
+}
+function Verify($Expected) {
+    $report = & $script -Action Test -InstallRoot $install
+    if ($report.HarnessPatch -ne $Expected) { throw "Expected $Expected, got $($report.HarnessPatch)" }
+}
+function Deploy {
+    $result = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser
+    if ($result -notmatch '^Deployment ID ([0-9a-f]{32})$') { throw "Unexpected deploy result $result" }
+    return $result.Substring('Deployment ID '.Length)
+}
+try {
+    Verify 'Compatible'
+    $id = Deploy
+    Verify 'Already applied'
+    $again = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser
+    if ($again -ne 'Already applied') { throw 'Application is not idempotent.' }
+    & $script -Action Restore -InstallRoot $install -DeploymentId $id -DryRun
+    & $script -Action Restore -InstallRoot $install -DeploymentId $id
+    Verify 'Compatible'
+    $id = Deploy
+    Verify 'Already applied'
+    # Recreate the on-disk state left by interruption between the two host moves.
+    $backup = Join-Path $install ".custom-strata/$($manifest.strataVersion)/$id"
+    $hostPath = (Resolve-Path -LiteralPath (Join-Path $install 'host')).ProviderPath
+    if (!$hostPath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test fixture path.' }
+    [IO.Directory]::Move($hostPath, (Join-Path $backup 'host-incoming'))
+    & $script -Action Restore -InstallRoot $install -DeploymentId $id
+    Verify 'Compatible'
+    # Deny replacement of the second dependency after the first has been written.
+    $blockedTarget = Join-Path $harness $manifest.context.files[1].path
+    $blocked = [IO.File]::Open($blockedTarget, 'Open', 'Read', 'Read')
+    $failed = $false
+    try { $null = Deploy }
+    catch { $failed = $true }
+    finally { $blocked.Dispose() }
+    if (!$failed) { throw 'The deliberate deployment failure did not occur.' }
+    Verify 'Compatible'
+    if (!(Test-Path -LiteralPath $hostPackage)) { throw 'Rollback did not preserve the host.' }
+    $target = Join-Path $harness $manifest.context.files[0].path
+    Add-Content -LiteralPath $target -Value '// changed file'
+    Verify 'Conflict'
+    Remove-Item -LiteralPath $target
+    Verify 'Target missing'
+    Copy-Item -LiteralPath (Join-Path $OriginalHarness $manifest.context.files[0].path) -Destination $target
+    Set-Content -LiteralPath (Join-Path $harness $manifest.context.files[0].packageFile) -Value '{"version":"0.0.0"}'
+    Verify 'Unsupported version'
+    Write-Output 'Deployment compatibility, application, idempotence, restore, interrupted deployment, rollback, and conflict checks passed.'
+} finally {
+    $absoluteRoot = (Resolve-Path -LiteralPath $root).ProviderPath
+    $tempPrefix = [IO.Path]::GetTempPath().TrimEnd('\') + '\strata-deployment-test-'
+    if ($absoluteRoot.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $absoluteRoot -Recurse -Force }
+}

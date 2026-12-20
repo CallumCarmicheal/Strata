@@ -1,7 +1,7 @@
 import './helpers/isolate-profile.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -82,6 +82,50 @@ test('validateBrowserTarget blocks cloud metadata, internal Strata ports, and ou
   } finally {
     rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test('Windows browser keeps the same page through repeated window mode changes', {
+  skip: process.platform !== 'win32' || process.env.STRATA_TEST_DETACHABLE_BROWSER !== '1',
+}, async (t) => {
+  if (!findBrowser().found) return t.skip('No system browser is installed');
+  const workspacePath = mkdtempSync(join(tmpdir(), 'strata-vb-detach-'));
+  const page = join(workspacePath, 'index.html');
+  writeFileSync(page, `<title>Window test</title><button onclick="this.textContent = 'Still here'">Change text</button>`);
+  const manager = createVisualBrowserManager({ detachable: true, animationDelayMs: 0, profileRoot: workspacePath });
+  try {
+    const original = await manager.open('detach-test', { url: pathToFileURL(page).href, workspacePath });
+    assert.match(original.text, /@e1 button "Change text"/);
+    assert.equal(manager.getState('detach-test').mode, 'embedded');
+    const profile = readdirSync(workspacePath).find(name => name.startsWith('strata-vbrowser-'));
+    const endpoint = readDevToolsPortFile(join(workspacePath, profile));
+    const { chromium } = await import('playwright-core');
+    const browser = await chromium.connectOverCDP(endpoint);
+    const [context] = browser.contexts();
+    await context.addCookies([{ name: 'mode-test', value: 'kept', url: 'https://example.test' }]);
+    const pageCount = context.pages().length;
+    assert.equal((await manager.setMode('detach-test', 'external')).mode, 'external');
+    const clicked = await executeVisualBrowserTool(manager, { sessionId: 'detach-test', name: 'browser_click', args: { ref: 'e1' } });
+    assert.match(clicked.text, /Still here/);
+    for (const mode of ['embedded', 'external', 'embedded']) {
+      const view = await manager.setMode('detach-test', mode);
+      assert.equal(view.mode, mode);
+      assert.equal(view.title, 'Window test');
+    }
+    assert.match((await manager.snapshot('detach-test')).text, /Still here/);
+    assert.equal(context.pages().length, pageCount);
+    assert.equal((await context.cookies('https://example.test'))[0].value, 'kept');
+    assert.equal(readDevToolsPortFile(join(workspacePath, profile)), endpoint);
+    await assert.rejects(manager.open('detach-test', { url: 'http://169.254.169.254/', workspacePath }), /metadata/);
+    await manager.setMode('detach-test', 'external');
+    const control = await browser.newBrowserCDPSession();
+    await control.send('Browser.close').catch(() => {});
+    for (let i = 0; i < 40 && manager.getState('detach-test'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(manager.getState('detach-test'), null, 'closing Chrome dismisses the Strata session');
+  } finally {
+    await manager.close();
+    rmSync(workspacePath, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+  }
+  assert.equal(manager.getState('detach-test'), null);
 });
 
 test('shouldUseVisualBrowser detects search, URL browsing, and visual HTML design prompts while ignoring plain chat', () => {
