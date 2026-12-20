@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {resolve, join} from 'node:path';
-import { formatWindowTitle } from '../src/lib/app-version.ts';
+import { appBuildDisplayVersion, formatWindowTitle, releaseVersionBadge } from '../src/lib/app-version.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const read = (p) => readFileSync(resolve(root, p), 'utf8');
@@ -12,6 +12,12 @@ test('formatWindowTitle shows app and engine versions cleanly', () => {
   assert.equal(formatWindowTitle('0.2.23', null), 'Strata v0.2.23');
   assert.equal(formatWindowTitle('0.2.23', 'Not installed'), 'Strata v0.2.23');
   assert.equal(formatWindowTitle('0.2.23', '0.1.70'), 'Strata v0.2.23 · Engine 0.1.70');
+});
+
+test('the custom build suffix is used only in the display version', () => {
+  assert.equal(releaseVersionBadge(appBuildDisplayVersion('0.2.35', '-crc')), 'v0.2.35-crc');
+  assert.equal(appBuildDisplayVersion('0.2.35', ''), '0.2.35');
+  assert.equal(appBuildDisplayVersion(undefined, '-crc'), undefined);
 });
 
 test('the static HTML shell starts with Strata and only App.tsx syncs document.title', () => {

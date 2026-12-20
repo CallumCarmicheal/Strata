@@ -9,7 +9,7 @@ import { nativeAction, useNative } from '../lib/native';
 import { NativeProgress } from './NativeModels';
 import { EngineUpdateDialog } from './EngineUpdateDialog';
 import { currentUpdateFailure, jobErrorText, updateFinishedAfter } from '../lib/native-job-diagnostics';
-import { appVersionLabel, releaseVersionBadge } from '../lib/app-version';
+import { appBuildDisplayVersion, appVersionLabel, releaseVersionBadge } from '../lib/app-version';
 import { fetchUpdateCheck, publishUpdateCheck, useInstalledVersions, useLastUpdateCheck } from '../lib/update-check';
 import { startSeamlessUpdate } from '../lib/start-update';
 import { plainFailureText } from '../lib/plain-errors';
@@ -26,7 +26,7 @@ export function SettingsUpdates() {
     // A refusal of the Update press is said inside the dialog: the page error line is behind the modal, and the dialog used to stay open with nothing said.
     const [confirmError, setConfirmError] = useState('');
     const [starting, setStarting] = useState(false);
-    const appVersion = releaseVersionBadge(appVersionLabel(useStore(s => s.setup?.app.version), native?.version));
+    const appVersion = releaseVersionBadge(appBuildDisplayVersion(appVersionLabel(useStore(s => s.setup?.app.version), native?.version)));
     const engineVersion = useStore(s => s.engine?.engine.version);
     const [checking, setChecking] = useState(false);
     // Opening Settings shows the last check kept on this computer. The network is touched only when "Check for updates" is pressed.
@@ -115,7 +115,7 @@ export function SettingsUpdates() {
 /** "Strata 0.2.35 · Engine 0.1.74 · Harness 0.2.1": the app's own version first, the engine and harness beside it (About). */
 export function AboutVersions() {
     const native = useNative();
-    const app = releaseVersionBadge(appVersionLabel(useStore(s => s.setup?.app.version), native?.version));
+    const app = releaseVersionBadge(appBuildDisplayVersion(appVersionLabel(useStore(s => s.setup?.app.version), native?.version)));
     const engineVersion = useStore(s => s.engine?.engine.version);
     const engine = shownEngineVersion(native, engineVersion);
     const [harnessVersion, setHarnessVersion] = useState<string | null>(null);

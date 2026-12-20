@@ -4,6 +4,8 @@ The supported app is Strata `0.2.35` at tag `v0.2.35`. The Harness is `0.2.1-alp
 
 ## Use the features
 
+Custom builds show `v0.2.35-crc` in the window title and in Settings. The updater still uses `0.2.35`.
+
 - Select **Protect** in the composer, or start a plain-text prompt with `/nocompact` on its own line. The modifier is stripped before saving and sending. Use the pin beside a message to change its protection after sending. Open the list beside **Protect** to see pinned messages and approximate token counts.
 - Select **Open browser in separate window** in the visual browser toolbar. Select **Return browser to embedded preview** to minimize the Chrome window and bring back its preview. **Close browser** ends that chat's browser session.
 

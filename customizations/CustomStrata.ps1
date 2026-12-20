@@ -102,8 +102,12 @@ if ($Action -eq 'Build') {
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
         npm.cmd run typecheck
         if ($LASTEXITCODE -ne 0) { throw 'Typecheck failed.' }
-        npm.cmd run build
-        if ($LASTEXITCODE -ne 0) { throw 'Host build failed.' }
+        $previousBuildSuffix = $env:VITE_STRATA_APP_BUILD_SUFFIX
+        try {
+            $env:VITE_STRATA_APP_BUILD_SUFFIX = '-crc'
+            npm.cmd run build
+            if ($LASTEXITCODE -ne 0) { throw 'Host build failed.' }
+        } finally { $env:VITE_STRATA_APP_BUILD_SUFFIX = $previousBuildSuffix }
     } finally { Pop-Location }
     $stageHost = Join-Path $stage 'host'
     $null = New-Item -Path $stageHost -ItemType Directory -Force

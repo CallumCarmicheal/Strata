@@ -8,6 +8,12 @@ export function appVersionLabel(app: string | null | undefined, control?: string
   return real(app) ?? real(control) ?? (typeof app === 'string' && app.trim() ? app.trim() : undefined);
 }
 
+/** A custom build can label the UI without changing the version used for updates. */
+export function appBuildDisplayVersion(version: string | null | undefined, suffix = import.meta.env?.VITE_STRATA_APP_BUILD_SUFFIX): string | undefined {
+  if (!version) return undefined;
+  return suffix ? `${version}${suffix}` : version;
+}
+
 /** Display release badge with a leading `v` for numeric versions (e.g. `0.2.20` -> `v0.2.20`), leaving `dev` unchanged (#6602). */
 export function releaseVersionBadge(version: string | null | undefined): string | undefined {
   const v = typeof version === 'string' ? version.trim() : '';
@@ -17,7 +23,7 @@ export function releaseVersionBadge(version: string | null | undefined): string 
 
 /** Build the window / tab title showing Strata's app and engine versions without cluttering the sidebar. */
 export function formatWindowTitle(appVersion: string | null | undefined, engineVersion?: string | null): string {
-  const app = releaseVersionBadge(appVersion);
+  const app = releaseVersionBadge(appBuildDisplayVersion(appVersion));
   const engine = typeof engineVersion === 'string' && engineVersion.trim() && engineVersion.trim().toLowerCase() !== 'not installed' ? engineVersion.trim() : '';
   if (!app && !engine) return 'Strata';
   return [app ? `Strata ${app}` : 'Strata', engine ? `Engine ${engine}` : ''].filter(Boolean).join(' · ');
