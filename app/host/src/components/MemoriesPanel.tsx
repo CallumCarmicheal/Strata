@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n';
 /**
- * Settings -> Memories: what the assistant remembers between chats, place by place.
+ * The Memories page: what the assistant remembers between chats, place by place.
  *
  * A memory applies everywhere (global) or to one folder and the folders inside it. The assistant saves them with its memory tools; here a
  * person can read, add, change, move and remove them. The host owns the truth (/api/memory/areas, /api/memory/area, /api/memory).
@@ -34,10 +34,12 @@ const folderKey = (path: string) => {
 };
 const shortDate = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
 
-export function SettingsMemories() {
+/** `folder` opens the page on that folder (from a chat's menu or a workspace); `chatId` lets a chat's own folder take new memories. */
+export function MemoriesPanel({ folder = null, chatId = null }: { folder?: string | null; chatId?: string | null }) {
   const workspaces = useStore(s => s.workspaces);
   const [areas, setAreas] = useState<Area[] | null>(null);
-  const [place, setPlace] = useState<string>(GLOBAL);
+  const [place, setPlace] = useState<string>(folder ? folderKey(folder) : GLOBAL);
+  useEffect(() => { if (folder) setPlace(folderKey(folder)); }, [folder]);
   const [memories, setMemories] = useState<Memory[] | null>(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
@@ -59,8 +61,9 @@ export function SettingsMemories() {
       const key = folderKey(ws.path);
       if (!seen.has(key)) { seen.add(key); list.push({ key, path: ws.path, name: ws.name, count: 0 }); }
     }
+    if (folder && !seen.has(folderKey(folder))) list.push({ key: folderKey(folder), path: folder, name: folder, count: 0 });
     return list;
-  }, [areas, workspaces]);
+  }, [areas, workspaces, folder]);
   const current = places.find(p => p.key === place) ?? places[0];
 
   const loadAreas = useCallback(async () => {
@@ -82,7 +85,7 @@ export function SettingsMemories() {
     const where = draft.place === GLOBAL ? { scope: 'global' } : { scope: 'workspace', workspacePath: target?.path ?? draft.place };
     setBusy(true);
     try {
-      const body = { title: draft.title.trim() || undefined, content: draft.content, kind: draft.kind, ...where };
+      const body = { title: draft.title.trim() || undefined, content: draft.content, kind: draft.kind, ...where, ...(chatId ? { chatId } : {}) };
       if (draft.id) await api.patch(`/api/memory/${encodeURIComponent(draft.id)}`, body);
       else await api.post('/api/memory', body);
       setDraft(null); setFormError('');
@@ -96,8 +99,8 @@ export function SettingsMemories() {
   const shown = (memories ?? []).filter(m => !needle || `${m.title}\n${m.content}\n${m.kind}`.toLowerCase().includes(needle));
   const placeOptions = places.map(p => ({ value: p.key, label: p.key === GLOBAL ? `${tr('Everywhere')} (${p.count})` : `${p.name} (${p.count})` }));
 
-  return <div className="stack stack--lg settings-tools settings-memories">
-    <div><h2 className="h3">{tr('Memories')}</h2><p className="small muted settings-models__intro">{tr('What the assistant remembers between chats. A memory applies everywhere, or to one folder and the folders inside it. The assistant reads the ones that fit when a chat starts and can search the rest.')}</p></div>
+  return <div className="stack stack--lg settings-memories">
+    <p className="small muted">{tr('What the assistant remembers between chats. A memory applies everywhere, or to one folder and the folders inside it. The assistant reads the ones that fit when a chat starts and can search the rest.')}</p>
     {error ? <ErrorNotice message={tr(error)} onRetry={() => void reload()} /> : null}
 
     <section className="settings-section">

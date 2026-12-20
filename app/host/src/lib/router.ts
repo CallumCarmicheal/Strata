@@ -12,6 +12,7 @@ export const ROUTES = [
   'monitor',
   'tasks',
   'skills',
+  'memories',
   'settings',
 ] as const;
 

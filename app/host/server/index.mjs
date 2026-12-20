@@ -1361,9 +1361,13 @@ async function api(req, res, path, method, url) {
     return WORKSPACE;
   };
   // The Memories page in Settings: every place that has memories, one place's memories, and a person's edit.
-  const memoryAreaPath = wsPath => {
+  // A folder outside the workspaces is allowed when it already has memories, or when it is the working folder of the chat named.
+  const memoryAreaPath = (wsPath, chatId) => {
     const key = normalizeWorkspaceKey(typeof wsPath === 'string' ? wsPath : '');
-    return key ? cognitiveMemoryStore.areas().find(area => area.key === key)?.workspacePath ?? null : null;
+    if (!key) return null;
+    const chatPath = typeof chatId === 'string' && chatId ? chatFolders.info(chatId)?.path ?? agent.workingFolder(chatId) : null;
+    if (chatPath && normalizeWorkspaceKey(chatPath) === key) return chatPath;
+    return cognitiveMemoryStore.areas().find(area => area.key === key)?.workspacePath ?? null;
   };
   if (path === '/api/memory/areas' && method === 'GET') return json(res, 200, { areas: cognitiveMemoryStore.areas() });
   if (path === '/api/memory/area' && method === 'GET') {
@@ -1374,7 +1378,7 @@ async function api(req, res, path, method, url) {
     const body = await readBody(req);
     let workspacePath;
     if (body.scope === 'workspace') {
-      workspacePath = resolveKnownWorkspace(null, body.workspacePath) ?? memoryAreaPath(body.workspacePath);
+      workspacePath = resolveKnownWorkspace(null, body.workspacePath) ?? memoryAreaPath(body.workspacePath, body.chatId);
       if (!workspacePath) return error(res, 403, 'That folder is not in your workspaces.');
     }
     try {
@@ -1393,7 +1397,7 @@ async function api(req, res, path, method, url) {
   }
   if (path === '/api/memory' && method === 'POST') {
     const body = await readBody(req);
-    const wsPath = resolveKnownWorkspace(body.workspaceId, body.workspacePath) ?? memoryAreaPath(body.workspacePath);
+    const wsPath = resolveKnownWorkspace(body.workspaceId, body.workspacePath) ?? memoryAreaPath(body.workspacePath, body.chatId);
     if (!wsPath) return error(res, 403, 'That folder is not in your workspaces.');
     try {
       const out = cognitiveMemoryStore.remember({
