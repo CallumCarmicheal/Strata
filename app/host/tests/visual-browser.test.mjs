@@ -90,7 +90,7 @@ test('Windows browser keeps the same page through repeated window mode changes',
   if (!findBrowser().found) return t.skip('No system browser is installed');
   const workspacePath = mkdtempSync(join(tmpdir(), 'strata-vb-detach-'));
   const page = join(workspacePath, 'index.html');
-  writeFileSync(page, `<title>Window test</title><button onclick="this.textContent = 'Still here'">Change text</button>`);
+  writeFileSync(page, `<title>Window test</title><button onclick="this.textContent = 'Still here'">Change text</button><input aria-label="Note">`);
   const manager = createVisualBrowserManager({ detachable: true, animationDelayMs: 0, profileRoot: workspacePath });
   try {
     const original = await manager.open('detach-test', { url: pathToFileURL(page).href, workspacePath });
@@ -101,11 +101,15 @@ test('Windows browser keeps the same page through repeated window mode changes',
     const { chromium } = await import('playwright-core');
     const browser = await chromium.connectOverCDP(endpoint);
     const [context] = browser.contexts();
+    const firstTab = context.pages()[0];
+    const secondTab = await context.newPage();
+    await secondTab.goto('about:blank#another-tab');
     await context.addCookies([{ name: 'mode-test', value: 'kept', url: 'https://example.test' }]);
     const pageCount = context.pages().length;
     assert.equal((await manager.setMode('detach-test', 'external')).mode, 'external');
     const clicked = await executeVisualBrowserTool(manager, { sessionId: 'detach-test', name: 'browser_click', args: { ref: 'e1' } });
     assert.match(clicked.text, /Still here/);
+    await executeVisualBrowserTool(manager, { sessionId: 'detach-test', name: 'browser_type', args: { ref: 'e2', text: 'kept typing' } });
     for (const mode of ['embedded', 'external', 'embedded']) {
       const view = await manager.setMode('detach-test', mode);
       assert.equal(view.mode, mode);
@@ -113,6 +117,8 @@ test('Windows browser keeps the same page through repeated window mode changes',
     }
     assert.match((await manager.snapshot('detach-test')).text, /Still here/);
     assert.equal(context.pages().length, pageCount);
+    assert.equal(secondTab.url(), 'about:blank#another-tab');
+    assert.equal(await firstTab.locator('input').inputValue(), 'kept typing');
     assert.equal((await context.cookies('https://example.test'))[0].value, 'kept');
     assert.equal(readDevToolsPortFile(join(workspacePath, profile)), endpoint);
     await assert.rejects(manager.open('detach-test', { url: 'http://169.254.169.254/', workspacePath }), /metadata/);

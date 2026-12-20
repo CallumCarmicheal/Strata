@@ -40,7 +40,7 @@ import { createHash } from 'node:crypto';
 
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
-export async function startScriptedWorker({ port = 0, chunkDelayMs = 40, model = 'scripted-model', serial = false, window = 0, charsPerToken = 0, noCount = false, echoChars = 120 } = {}) {
+export async function startScriptedWorker({ port = 0, chunkDelayMs = 40, model = 'scripted-model', serial = false, window = 0, charsPerToken = 0, noCount = false, echoChars = 120, simulateOverflow = null } = {}) {
   // `echoChars`: how much of a tool result the answer "Tool finished. Result: ..." repeats (whitespace collapsed). The read tool's result starts with the file's
   // absolute path, so a test that needs something from further in the result must raise this above the longest temp path it may run under.
   // `window` + `charsPerToken` make it behave like the engine: every request's prompt is counted (its size over charsPerToken), the usage it
@@ -91,9 +91,11 @@ export async function startScriptedWorker({ port = 0, chunkDelayMs = 40, model =
       promptChars: raw.length, raw,
     });
     const counted = charsPerToken > 0 ? Math.ceil(raw.length / charsPerToken) : 0;
-    if (window > 0 && counted > 0 && counted > window - 64) {
-      requests.at(-1).refused = counted;
-      return json(400, { error: { type: 'invalid_request_error', message: `request exceeds the context window: prompt (${counted} tokens) leaves no room to answer in the context (${window}); requests are never truncated` } });
+    const forcedWindow = simulateOverflow?.(body);
+    if (forcedWindow || (window > 0 && counted > 0 && counted > window - 64)) {
+      const refused = forcedWindow || counted;
+      requests.at(-1).refused = refused;
+      return json(400, { error: { type: 'invalid_request_error', message: `request exceeds the context window: prompt (${refused} tokens) leaves no room to answer in the context (${forcedWindow || window}); requests are never truncated` } });
     }
     const shellName = () => (body.tools ?? []).find(t => ['bash', 'pwsh'].includes(t.function?.name))?.function?.name ?? 'bash';
     const shellCommand = (file, value) => (shellName() === 'pwsh' ? `Add-Content -Path '${file}' -Value '${value}'` : `echo ${value} >> ${file}`);

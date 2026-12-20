@@ -32,7 +32,14 @@ test('real Harness keeps an entire large prompt through manual compaction and re
   timeout: 180_000,
 }, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'strata-pins-integration-'));
-  const worker = await startScriptedWorker({ chunkDelayMs: 0 });
+  let overflow = false;
+  const worker = await startScriptedWorker({ chunkDelayMs: 0, simulateOverflow: body => {
+    if (!overflow && body.tools?.length && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('force-overflow'))) {
+      overflow = true;
+      return 262144;
+    }
+    return 0;
+  } });
   let bridge;
   const newBridge = () => createAgentBridge({ dataDir, env: process.env, connections: () => [], localInstances: () => [
     { id: 'protected-fixture', label: 'Scripted', baseUrl: worker.url, modelId: 'scripted-model', context: 262144 },
@@ -71,6 +78,11 @@ test('real Harness keeps an entire large prompt through manual compaction and re
     await run('/compact', { compact: true });
     assert.ok(worker.requests.filter(request => request.summary).length > before);
   }
+  await run('SCRIPT:echo history before overflow\n' + 'More removable text. '.repeat(600));
+  await run('SCRIPT:echo force-overflow');
+  const refusal = worker.requests.findIndex(request => request.refused);
+  assert.ok(refusal >= 0, 'the provider refused a request');
+  assert.ok(worker.requests.slice(refusal + 1).some(request => request.summary), 'the Harness recovered by compacting');
   await bridge.close();
   bridge = newBridge();
   assert.deepEqual(bridge.contextProtection(chatId, [id]).protectedIds, [id]);
@@ -114,4 +126,10 @@ test('repeated Harness pressure compaction leaves the protected prompt intact', 
     const texts = userMessages.map(({ content }) => typeof content === 'string' ? content : content.map(block => block.text).join(''));
     assert.deepEqual(texts.filter(text => text.includes('Protected seed')), [document]);
   }
+  const countBefore = worker.requests.length;
+  const refused = [];
+  await bridge.runTurn({ chatId: 'protected-pressure', workspacePath: dataDir, mode: 'bypass', protectContext: true,
+    message: 'An oversized protected prompt. '.repeat(5000), onFrame: frame => refused.push(frame) });
+  assert.ok(refused.some(frame => frame.type === 'error' && frame.code === 'CONTEXT_MESSAGE_TOO_LARGE'));
+  assert.equal(worker.requests.length, countBefore, 'an oversized protected prompt is rejected before inference');
 });
