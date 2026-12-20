@@ -38,6 +38,7 @@ import { cutNotice, cutNudge } from './reply-cut.mjs';
 import { MarkerStore, MAX_TOOL_FIXES, FIXING_STATUS, correctionText, endNote } from './tool-fix.mjs';
 import { watchForWake } from './wake-watch.mjs';
 import { readCompactions } from './compaction-history.mjs';
+import { liveSummaryView } from './compaction-live.mjs';
 import { findProtectablePrompt, findProtectableReply, hasProtectedMessages, isProtectedRequest, protectedPromptPrefix, protectionAvailable, setMessageProtection } from './context-protection.mjs';
 
 /**
@@ -160,7 +161,7 @@ const deferred = () => { let resolve; const promise = new Promise(r => { resolve
  * @param {string} [options.nodePath]                   the Node runtime that runs the Harness
  * @param {(line:string)=>void} [options.log]
  */
-export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = null, gate = true, localInstances, connections, tools = () => undefined, defaultLocalId = () => null, skillsDir = () => null, onGoal = () => {}, onPlan = () => {}, onQueue = () => {}, onWake = () => {}, proxyBase = null, searchMock = null, visualBrowser = null, cognitiveMemory = null, expertSampling = () => null, engineProgress = () => null, engineGraceMs = 2 * 60 * 60_000, helperLimitMs = () => 0, contextOptimizer = () => null, stallMs = 4 * 60_000, stallToolMs = 20 * 60_000, env = process.env, nodePath = process.execPath, log = () => {}, liveMs = 90_000, idleMs = undefined, startRuntimeImpl = null, startTimeoutMs = 120_000, sessionReadyMs = 60_000, sessionRetryMs = 1_500, restartWaitMs = 120_000, controlRpcMs = 15_000, helperStopMs = 10_000 }) {
+export function createAgentBridge({ compactionLive = null, dataDir, componentsDir = null, bundledDir = null, gate = true, localInstances, connections, tools = () => undefined, defaultLocalId = () => null, skillsDir = () => null, onGoal = () => {}, onPlan = () => {}, onQueue = () => {}, onWake = () => {}, proxyBase = null, searchMock = null, visualBrowser = null, cognitiveMemory = null, expertSampling = () => null, engineProgress = () => null, engineGraceMs = 2 * 60 * 60_000, helperLimitMs = () => 0, contextOptimizer = () => null, stallMs = 4 * 60_000, stallToolMs = 20 * 60_000, env = process.env, nodePath = process.execPath, log = () => {}, liveMs = 90_000, idleMs = undefined, startRuntimeImpl = null, startTimeoutMs = 120_000, sessionReadyMs = 60_000, sessionRetryMs = 1_500, restartWaitMs = 120_000, controlRpcMs = 15_000, helperStopMs = 10_000 }) {
   const boundedRpc = (runtime, method, args, signal = null) => {
     const deadline = AbortSignal.timeout(controlRpcMs);
     const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -356,6 +357,12 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     return sessionId ? readCompactions(home, sessionId, requestIds) : [];
   }
 
+  /** A report from the context plugin: which chat it is about and what to show, or null (a helper agent's own session, or no report). */
+  function liveCompaction(body) {
+    const chatId = chatOfSession(body?.sessionId), view = liveSummaryView(body);
+    return chatId && view ? { chatId, ...view } : null;
+  }
+
   async function changeContextProtection(chatId, requestId, protect) {
     const sessionId = sessionMap[chatId]?.sessionId;
     if (!sessionId || !canProtectContext()) throw new Error('This chat does not have a compatible Harness session.');
@@ -412,7 +419,7 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     writeFileSync(patchFile, profile.patch);
     const workdir = join(root, 'run');
     const hp = new HarnessProcess({
-      harness: h, home, patchFile, cwd: workdir, env: { ...profile.env, STRATA_UPDATE_PAUSE_FILE: pauseMarker, ...(protectionAvailable(h.dir) ? {
+      harness: h, home, patchFile, cwd: workdir, env: { ...profile.env, STRATA_UPDATE_PAUSE_FILE: pauseMarker, ...(compactionLive ? { STRATA_COMPACTION_LIVE_URL: compactionLive.url, STRATA_COMPACTION_LIVE_TOKEN: compactionLive.token } : {}), ...(protectionAvailable(h.dir) ? {
         STRATA_CONTEXT_PROTECTION_MODULE: new URL('./context-protection.mjs', import.meta.url).href,
         STRATA_CONTEXT_PROTECTION_INDEX: protectionIndex,
       } : {}) }, nodePath, logFile: join(root, 'harness.log'), pidFile: join(root, 'harness.pid'),
@@ -2371,7 +2378,7 @@ ${note.text}
       ?? null;
   }
 
-  return { canProtectContext, contextProtection, compactions, changeContextProtection, chatHasProtection, prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
+  return { canProtectContext, contextProtection, compactions, liveCompaction, changeContextProtection, chatHasProtection, prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
 }
 
 /** A goal that stopped by itself, in words. */

@@ -7138,3 +7138,10 @@ input[type='checkbox']:checked,
   color: var(--st-ink-soft);
   font-size: var(--st-fs-sm);
 }
+
+/* The summary while it is written, in the sidebar. */
+.compaction-panel .plan__head,
+.compaction-panel .plan__goal { padding-left: 20px; padding-right: 20px; }
+.compaction-panel h3 { margin: 0 0 8px; font-size: var(--st-fs-sm); color: var(--st-ink-muted); }
+.compaction-panel__reasoning { margin-bottom: 20px; color: var(--st-ink-muted); font-size: var(--st-fs-sm); }
+.compaction-panel__reasoning p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

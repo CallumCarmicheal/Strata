@@ -241,6 +241,7 @@ const visualBrowser = createVisualBrowserManager({
 const activeVisualTurns = new Map();
 let latestVisualChatId = null;
 const cognitiveMemoryToken = randomBytes(32).toString('hex');
+const compactionLiveToken = randomBytes(32).toString('hex');
 const cognitiveMemoryStore = createCognitiveMemoryStore({ dataDir: store.DATA_DIR });
 const workspaceIndexManager = createWorkspaceIndexManager({ dataDir: store.DATA_DIR });
 
@@ -297,6 +298,7 @@ function executeCognitiveMemoryTool(name, args = {}, fallbackWorkspace = WORKSPA
 }
 
 const agent = createAgentBridge({
+  compactionLive: { url: `http://127.0.0.1:${PORT}/api/internal/compaction-live`, token: compactionLiveToken },
   contextOptimizer: optimizerSettings,
   tools: () => agentTools.profileView(),
   skillsDir: () => AGENT_SKILLS,
@@ -1326,6 +1328,13 @@ async function api(req, res, path, method, url) {
         return error(res, 400, e.message ?? 'Visual browser tool failed.');
       }
     }
+  }
+  if (path === '/api/internal/compaction-live' && method === 'POST') {
+    const supplied = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
+    if (!sameSecret(supplied, compactionLiveToken)) return error(res, 401, 'Unauthorized compaction report.');
+    const view = agent.liveCompaction(await readBody(req));
+    if (view) hub.send('compaction-live', view);
+    return json(res, 200, { ok: true });
   }
   if (path === '/api/internal/memory/call' && method === 'POST') {
     const supplied = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();

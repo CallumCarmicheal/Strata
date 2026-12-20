@@ -17,6 +17,7 @@
  */
 import { existsSync } from 'node:fs';
 import { optimizeContext, savedContextOptimizer } from '../context-optimizer.mjs';
+import { liveSummary } from '../compaction-live.mjs';
 import { replyCap } from '../reply-cut.mjs';
 import { densityOf, estimateMessage, estimateTools, isContextOverflow, MAX_DENSITY, pressureNow, promptTokensOf, splitMessages, summaryBudget, usageOfEvent, WINDOW_SLACK, withSummaryLanguage } from '../context-budget.mjs';
 
@@ -110,7 +111,7 @@ export function apply(ctx, config = {}) {
     llm.stream = function stream(options) {
       if (paused()) throw new Error(pauseReason);
       if (options?.purpose !== 'compaction') return original.call(this, options);
-      return summaryStream.call(this, options, original);
+      return watchedSummary.call(this, options, original);
     };
   }
 
@@ -190,6 +191,26 @@ export function apply(ctx, config = {}) {
     return { text, finish, chunks };
   }
   const refusedForSize = finish => finish?.kind === 'error' && isContextOverflow(finish.failure ?? finish);
+
+  /** The same chunks as summaryStream, reported to the app while the model writes them (summaryStream itself holds them until a request is complete). */
+  async function* watchedSummary(options, original) {
+    const own = bySessionId.get(String(options.sessionId ?? ''));
+    const sourceTokens = Math.round((options.messages ?? []).reduce((n, m) => n + estimateMessage(m), 0) * (own ? densityOf(own.real, own.estimated) : 1));
+    const live = liveSummary({ url: process.env.STRATA_COMPACTION_LIVE_URL, token: process.env.STRATA_COMPACTION_LIVE_TOKEN, sessionId: options.sessionId, sourceTokens });
+    let asked = false, completed = false;
+    const reported = async function* (request) {
+      asked = true;
+      live.request();
+      for await (const chunk of original.call(this, request)) { live.chunk(chunk); yield chunk; }
+    };
+    try {
+      for await (const chunk of summaryStream.call(this, options, reported)) {
+        if (!asked) live.chunk(chunk);   // the Context Optimizer's excerpts: no model was asked
+        yield chunk;
+      }
+      completed = true;
+    } finally { live.end(completed); }
+  }
 
   async function* summaryStream(options, original) {
     if (optimizer.enabled && !optimizing) {

@@ -1,6 +1,8 @@
 import {localeTag} from '../lib/i18n';
 import { tr } from '../lib/i18n';
 import { api } from '../lib/client';
+import { closeLiveCompaction, compactionTabId, useLiveCompaction } from '../lib/compaction-live';
+import { CompactionPanel } from '../components/CompactionPanel';
 import { CompactionMarker, placeCompactions, type Compaction } from '../components/CompactionMarker';
 import { parseContextProtection } from '../lib/context-protection';
 import { sessionTitle } from '../lib/session-title';
@@ -240,17 +242,27 @@ export function ChatScreen() {
         setPreviewTabClosed(session.id, liveBrowserId, false, liveBrowserId);
         setSelectedPreview(liveBrowserId);
     }, [session?.id, liveBrowserId, latestBrowserStepId]);
+    const liveCompaction = useLiveCompaction(session?.id);
+    const compactionId = session ? compactionTabId(session.id) : '';
+    const compactionTab = liveCompaction ? [{ id: compactionId, title: tr('Compaction'), icon: 'layers' as const, controls: 'compaction-content' }] : [];
+    const compactionShown = compactionTab.length > 0 && selectedPreview === compactionId;
     // The chat shows every run of this chat (a running one has no files yet, so no tab); the sidebar tabs only those with something to compare.
     const allTimeSkipRuns = session?.timeSkips ?? [];
-    const extraTabs = [...browserTab, ...runTabs, ...planTab];
+    const extraTabs = [...browserTab, ...compactionTab, ...runTabs, ...planTab];
     const resolvedPreview = selectedPreview && (previews.some(p => p.id === selectedPreview) || extraTabs.some(t => t.id === selectedPreview))
         ? selectedPreview
         : null;
+    // A new compaction opens the sidebar by itself, but never takes the place of something already open there.
+    useEffect(() => {
+        if (!liveCompaction || liveCompaction.phase === 'done' || liveCompaction.phase === 'failed' || resolvedPreview) return;
+        endPreviewDeferral();
+        setSelectedPreview(compactionId);
+    }, [compactionId, liveCompaction?.startedAt]);
     const selectedRun = timeSkipRuns.find(run => timeSkipTabId(run.id) === resolvedPreview);
-    const inlinePreview = splitWidth >= (selectedRun || planShown || browserShown ? 760 : 840);
+    const inlinePreview = splitWidth >= (selectedRun || planShown || browserShown || compactionShown ? 760 : 840);
     const paneWidth = previewWidth(splitWidth, previewFraction);
     const splitStyle = inlinePreview && resolvedPreview && !expanded ? { gridTemplateColumns: `minmax(0,1fr) ${paneWidth}px` } : undefined;
-    const resizeHandle = !setupVisible && inlinePreview && resolvedPreview && !expanded ? <PreviewResizeHandle container={splitRef} total={splitWidth} fraction={previewFraction} onChange={setPreviewFraction} controls={selectedRun ? 'time-skip-content' : planShown ? 'plan-content' : browserShown ? 'browser-content' : 'artifact-content'}/> : null;
+    const resizeHandle = !setupVisible && inlinePreview && resolvedPreview && !expanded ? <PreviewResizeHandle container={splitRef} total={splitWidth} fraction={previewFraction} onChange={setPreviewFraction} controls={selectedRun ? 'time-skip-content' : planShown ? 'plan-content' : browserShown ? 'browser-content' : compactionShown ? 'compaction-content' : 'artifact-content'}/> : null;
     const runCount = timeSkipRuns.length;
     const previewCount = session?.messages.reduce((n, m) => n + (m.artifacts?.length ?? 0), 0) ?? 0;
     useEffect(() => {
@@ -315,6 +327,7 @@ export function ChatScreen() {
         if (session && id === liveBrowserId) {
             void closeBrowserSession(session.id);
         }
+        if (session && id === compactionId) closeLiveCompaction(session.id);
         const closing = previews.find(p => p.id === id);
         if (closing?.url?.startsWith('blob:')) {
             URL.revokeObjectURL(closing.url);
@@ -772,7 +785,8 @@ export function ChatScreen() {
         {tr(!setupVisible && selectedRun && session ? <Suspense fallback={null}><TimeSkipPanel key={selectedRun.id} run={selectedRun} sessionId={session.id} inline={inlinePreview} expanded={expanded} onCompare={setExpanded} onPreview={openPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); closePreviewPanel(); }}/></Suspense> : null)}
         {tr(!setupVisible && planShown ? <PlanPanel chatId={session?.id}/> : null)}
         {tr(!setupVisible && browserShown && browserView ? <LiveBrowserPanel view={browserView} inline={inlinePreview} onOpenHtmlPreview={openPreview} onClose={() => closeTab(liveBrowserId)}/> : null)}
-        <ArtifactPanel items={previews} onCloseTab={closeTab} selected={setupVisible || planShown || browserShown ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); closePreviewPanel(); }} inline={inlinePreview}/>
+        {!setupVisible && compactionShown && liveCompaction ? <CompactionPanel view={liveCompaction} onOpenLink={messageHandlers.onOpenLink}/> : null}
+        <ArtifactPanel items={previews} onCloseTab={closeTab} selected={setupVisible || planShown || browserShown || compactionShown ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); closePreviewPanel(); }} inline={inlinePreview}/>
         {tr(resizeHandle)}
       </div>
       <BranchChatDialog request={branchRequest} onClose={() => setBranchRequest(null)}/>
