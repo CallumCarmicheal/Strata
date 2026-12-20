@@ -1,5 +1,7 @@
 import {localeTag} from '../lib/i18n';
 import { tr } from '../lib/i18n';
+import { api } from '../lib/client';
+import { parseContextProtection } from '../lib/context-protection';
 import { sessionTitle } from '../lib/session-title';
 import { pauseForUpdate, resumeAfterUpdate } from '../lib/agent-pause';
 import { UsageDashboard } from '../components/UsageDashboard';
@@ -63,6 +65,8 @@ import { shownToolCard } from '../lib/tool-cards';
 // The Time-skip panel and its progress card are only drawn in a chat that has a Time-skip run: their code loads then (and a few seconds after start, see main.tsx).
 const TimeSkipPanel = lazyScreen(() => import('../components/TimeSkipPanel'), (m) => m.TimeSkipPanel);
 const TimeSkipWorking = lazyScreen(() => import('../components/TimeSkipWorking'), (m) => m.TimeSkipWorking);
+const NO_PROTECTED_IDS: string[] = [];
+
 export function ChatScreen() {
     const location = useLocation();
     const sessions = useStore((s) => s.sessions);
@@ -82,6 +86,43 @@ export function ChatScreen() {
        reply streams into it. Without this, switching away from a session that
        answered you would mark it unread. */
     const messageCount = session?.messages.length ?? 0;
+    const [protectNext, setProtectNext] = useState(false);
+    const [protectedPanel, setProtectedPanel] = useState(false);
+    const [protection, setProtection] = useState<{ sessionId: string; available: boolean; protectedIds: string[] } | null>(null);
+    const protectionKey = session?.id ?? '';
+    const protectedIds = protection?.sessionId === protectionKey ? protection.protectedIds : NO_PROTECTED_IDS;
+    const canProtect = protection?.sessionId === protectionKey && protection.available;
+    const promptIds = useMemo(() => {
+        const ids = new Map<string, string>();
+        session?.messages.forEach((message, i, messages) => {
+            const reply = messages[i + 1];
+            if (message.local) return;
+            if (message.role === 'assistant' && message.requestId && !message.error && !message.demo) ids.set(message.id, `${message.requestId}:assistant`);
+            if (message.role === 'user') {
+                const requestId = message.requestId ?? (reply?.role === 'assistant' && !reply.demo && !reply.error ? reply.requestId : undefined);
+                if (requestId) ids.set(message.id, requestId);
+            }
+        });
+        return ids;
+    }, [session?.messages]);
+    const protectionIdsKey = [...promptIds.values()].join(',');
+    useEffect(() => { setProtectNext(false); setProtectedPanel(false); }, [protectionKey]);
+    useEffect(() => {
+        let active = true;
+        if (!streaming) void api.post<{ available: boolean; protectedIds: string[] }>('/api/chat/context-protection', {
+            sessionId: protectionKey, requestIds: protectionIdsKey ? protectionIdsKey.split(',') : [],
+        }).then(view => { if (active) setProtection({ ...view, sessionId: protectionKey }); }).catch(() => {});
+        return () => { active = false; };
+    }, [protectionKey, protectionIdsKey, streaming]);
+    const toggleProtected = useCallback(async (requestId: string, enabled: boolean) => {
+        try {
+            const view = await api.post<{ available: boolean }>('/api/chat/context-protection', { sessionId: protectionKey, requestId, protected: enabled });
+            setProtection(current => current?.sessionId !== protectionKey ? current : {
+                ...current, available: view.available,
+                protectedIds: [...current.protectedIds.filter(id => id !== requestId), ...(enabled ? [requestId] : [])],
+            });
+        } catch (error) { pushToast('error', tr('Could not change context protection'), error instanceof Error ? error.message : String(error)); }
+    }, [protectionKey]);
     useEffect(() => {
         if (session && session.id === activeId && !streaming)
             markRead(session.id);
@@ -580,7 +621,12 @@ export function ChatScreen() {
         }
         const pdfNote = (attachments ?? []).filter(a => a.kind === 'pdf').map(a => `Attached PDF: ${a.name}`).join('\n');
         const extraText = (attachments ?? []).filter(a => a.kind === 'text' && a.content).map(a => a.content).join('\n\n');
-        const text = [pdfNote, extraText, rawDraft.trim()].filter(Boolean).join('\n\n');
+        const { protectContext, text: draft } = parseContextProtection(rawDraft, protectNext);
+        if (protectContext && (!canProtect || streaming || queuedPhotos.length || attachments?.length || !draft.trim() || /^\s*\//.test(draft))) {
+            pushToast('info', tr('Protected messages require an idle agent and a plain text prompt.'));
+            return;
+        }
+        const text = protectContext ? draft : [pdfNote, extraText, draft.trim()].filter(Boolean).join('\n\n');
         if (text === '/pause-for-update') { actions.setDraft(''); actions.clearAttachments(); void pauseForUpdate(); return; }
         if (text === '/resume-agents') { actions.setDraft(''); actions.clearAttachments(); void resumeAfterUpdate(); return; }
         if (!text && !queuedPhotos.length)
@@ -628,9 +674,28 @@ export function ChatScreen() {
         actions.setDraft('');
         actions.clearAttachments();
         if (session) clearQuotes(session.id);
-        void sendMessage(session ? quotedMessage(quotes, text, numberQuotes) : text);
-    }, [session, queuedPhotos.length, streaming, whileBusy, quotes, numberQuotes, loaded]);
+        if (protectContext) setProtectNext(false);
+        void sendMessage(session && !protectContext ? quotedMessage(quotes, text, numberQuotes) : text, { protectContext });
+    }, [session, queuedPhotos.length, streaming, whileBusy, quotes, numberQuotes, loaded, canProtect, protectNext]);
     const onComposerKey = useCallback((_e: React.KeyboardEvent) => { }, []);
+    const pinnedMessages = session?.messages.filter(message => protectedIds.includes(promptIds.get(message.id) ?? '')) ?? [];
+    const estimatedTokens = (text: string) => Math.ceil(new TextEncoder().encode(text).length / 4);
+    const protectionControls = (canProtect || pinnedMessages.length > 0) && <>
+        <button type="button" className="composer-choice" title={tr('Protect the next message from context compaction')} aria-label={tr('Protect the next message from context compaction')} aria-pressed={protectNext} disabled={!canProtect || streaming} onClick={() => setProtectNext(value => !value)}>
+            <Icon name="pin" size={15}/>{protectNext ? tr('Protected') : tr('Protect')}
+        </button>
+        <button type="button" className="composer-choice" title={tr('Manage protected messages')} aria-label={tr('Manage protected messages')} onClick={() => setProtectedPanel(true)}>
+            <Icon name="layers" size={15}/>{pinnedMessages.length}
+        </button>
+        {protectedPanel && <Dialog open title={tr('Protected messages')} onClose={() => setProtectedPanel(false)}>
+            <p>{tr('Estimated protected tokens: {0}', [tokens(pinnedMessages.reduce((total, message) => total + estimatedTokens(message.content), 0))])}</p>
+            {pinnedMessages.length ? <ul>{pinnedMessages.map(message => <li key={message.id}>
+                <span>{message.content.trim().slice(0, 100)} · {tr('{0} estimated tokens', [tokens(estimatedTokens(message.content))])}</span>
+                <IconBtn name="pin" title={tr('Unpin protected message')} disabled={streaming || !canProtect} onClick={() => void toggleProtected(promptIds.get(message.id)!, false)}/>
+            </li>)}</ul> : <p>{tr('No protected messages.')}</p>}
+        </Dialog>}
+    </>;
+
     if (!session) {
         return (<>
         <ChatToolbar onPauseForUpdate={pauseForUpdate} onResumeAfterUpdate={resumeAfterUpdate} previewWidth={paneWidth} extraTabs={extraTabs} session={session} items={previews} onCloseTab={closeTab} selected={setupVisible ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); closePreviewPanel(); }} inline={inlinePreview} expanded={expanded} onExpand={() => setExpanded(v => !v)}/>
@@ -643,7 +708,7 @@ export function ChatScreen() {
               <UsageDashboard loaded={!!loaded} onPickPrompt={(text) => { composerRef.current?.setDraft(text); requestAnimationFrame(() => textarea.current?.focus()); }}/>
             </div>
           </div>
-          <Composer composerRef={composerRef} loaded={!!loaded} streaming={streaming} onSubmit={submit} onKey={onComposerKey} session={session} onPreview={openPreview} textareaRef={textarea}/>
+          <Composer composerRef={composerRef} loaded={!!loaded} streaming={streaming} onSubmit={submit} onKey={onComposerKey} session={session} onPreview={openPreview} textareaRef={textarea} protectionControls={protectionControls}/>
          </DropZone>
         <ArtifactPanel items={previews} onCloseTab={closeTab} selected={setupVisible ? null : resolvedPreview} onSelect={selectPreview} onClose={() => { setSelectedPreview(null); closePreviewPanel(); }} inline={inlinePreview}/>
          {tr(resizeHandle)}
@@ -683,14 +748,14 @@ export function ChatScreen() {
 
             <div className="chat__inner">
               {tr(session.messages.length === 0 ? (session.statsAvailable === false ? <p className="small muted">{tr("Editing from an earlier message. Update the prompt below.")}</p> :
-            <UsageDashboard loaded={!!loaded} onPickPrompt={(text) => { composerRef.current?.setDraft(text); requestAnimationFrame(() => textarea.current?.focus()); }}/>) : (session.messages.map((m, i) => (<Message key={m.id} message={m} isLast={i === session.messages.length - 1} onEditPrompt={messageHandlers.onEditPrompt} onPreview={messageHandlers.onPreview} onClosePreview={messageHandlers.onClosePreview} onOpenTimeSkip={messageHandlers.onOpenTimeSkip} timeSkipDone={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.completedAt} timeSkipReal={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.job} timeSkipRun={allTimeSkipRuns.find(r => r.id === m.timeSkipId)} onOpenLink={messageHandlers.onOpenLink} onOpenFile={messageHandlers.onOpenFile} onOpenFolder={messageHandlers.onOpenFolder} onRequestBranch={messageHandlers.onRequestBranch}/>))))}
+            <UsageDashboard loaded={!!loaded} onPickPrompt={(text) => { composerRef.current?.setDraft(text); requestAnimationFrame(() => textarea.current?.focus()); }}/>) : (session.messages.map((m, i) => (<Message key={m.id} message={m} protectedContext={protectedIds.includes(promptIds.get(m.id) ?? '')} onToggleProtection={canProtect && promptIds.has(m.id) ? toggleProtected : undefined} protectionRequestId={promptIds.get(m.id)} isLast={i === session.messages.length - 1} onEditPrompt={messageHandlers.onEditPrompt} onPreview={messageHandlers.onPreview} onClosePreview={messageHandlers.onClosePreview} onOpenTimeSkip={messageHandlers.onOpenTimeSkip} timeSkipDone={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.completedAt} timeSkipReal={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.job} timeSkipRun={allTimeSkipRuns.find(r => r.id === m.timeSkipId)} onOpenLink={messageHandlers.onOpenLink} onOpenFile={messageHandlers.onOpenFile} onOpenFolder={messageHandlers.onOpenFolder} onRequestBranch={messageHandlers.onRequestBranch}/>))))}
               <QueuedMessages chatId={session.id}/>
             </div>
           </div>
           <div className="jumplatest-row">{tr(lastPromptOff || awayFromBottom ? (<div className="jumplatest-group">{tr(lastPromptOff ? (<button type="button" className="jumplatest jumplatest--prompt" data-dir={lastPromptOff} aria-label={tr("Jump to your last prompt")} title={tr("Jump to your last prompt")} onClick={() => scrollToLastPrompt()}>
                 <Icon name="arrow-up" size={18}/></button>) : null)}{tr(awayFromBottom ? (<button type="button" className="jumplatest" data-finished={justFinished || undefined} aria-label={tr("Scroll to the latest message")} title={tr("Scroll to the latest message")} onClick={() => scrollToLatest()}>
                 <Icon name="chevron" size={18}/></button>) : null)}</div>) : null)}</div>
-          <Composer composerRef={composerRef} loaded={!!loaded} streaming={streaming} onSubmit={submit} onKey={onComposerKey} session={session} onPreview={openPreview} textareaRef={textarea}/>
+          <Composer composerRef={composerRef} loaded={!!loaded} streaming={streaming} onSubmit={submit} onKey={onComposerKey} session={session} onPreview={openPreview} textareaRef={textarea} protectionControls={protectionControls}/>
         </DropZone>
         {tr(!setupVisible && selectedRun && session ? <Suspense fallback={null}><TimeSkipPanel key={selectedRun.id} run={selectedRun} sessionId={session.id} inline={inlinePreview} expanded={expanded} onCompare={setExpanded} onPreview={openPreview} onClose={() => { setSelectedPreview(null); setExpanded(false); closePreviewPanel(); }}/></Suspense> : null)}
         {tr(!setupVisible && planShown ? <PlanPanel chatId={session?.id}/> : null)}
@@ -804,10 +869,11 @@ interface ComposerAttachment {
     kind: 'text' | 'pdf';
     content?: string;
 }
-function Composer({ composerRef, loaded, streaming, onSubmit, onKey, session, onPreview, textareaRef, }: {
+function Composer({ composerRef, loaded, streaming, onSubmit, onKey, session, onPreview, textareaRef, protectionControls, }: {
     composerRef: React.RefObject<ComposerHandle | null>;
     loaded: boolean;
     streaming: boolean;
+    protectionControls?: React.ReactNode;
     onSubmit: (rawDraft: string, actions: { setDraft: (v: string) => void; clearAttachments: () => void; getDraft: () => string }, attachments?: ComposerAttachment[]) => void;
     onKey: (e: React.KeyboardEvent) => void;
     session: Session | null;
@@ -1028,6 +1094,7 @@ function Composer({ composerRef, loaded, streaming, onSubmit, onKey, session, on
             }
         }}/>
           <div className="st-composer__bar">
+            {protectionControls}
             <ComposerControls draft={draft} onDraft={setDraft} session={session} onPreview={onPreview} streaming={streaming} onSlash={() => { setSlashDismissed(false); setSlashOpen(true); requestAnimationFrame(() => textareaRef.current?.focus()); }} onError={setFileError} onAttach={(name, text) => { setAttachedFiles(prev => [...prev, { id: crypto.randomUUID(), name, kind: 'text', content: text }]); requestAnimationFrame(() => textareaRef.current?.focus()); }} onAttachFile={(file) => { setAttachedFiles(prev => [...prev, { id: crypto.randomUUID(), ...file }]); requestAnimationFrame(() => textareaRef.current?.focus()); }}/>
             {streaming ? <>
               {whileBusy !== 'wait' && (!!draft.trim() || !!attachedFiles.length) && <button type="button" className="composer-send" aria-label={tr("Send")} title={tr("Send")} onClick={handleSend}><Icon name="arrow-up" size={17}/></button>}
@@ -1054,8 +1121,11 @@ function Composer({ composerRef, loaded, streaming, onSubmit, onKey, session, on
     </div>);
 }
 const Message = memo(MessageView);
-function MessageView({ message: m, isLast, onEditPrompt, onPreview, onClosePreview, onOpenLink, onOpenFile, onOpenFolder, onRequestBranch, onOpenTimeSkip, timeSkipDone, timeSkipReal, timeSkipRun, }: {
+function MessageView({ message: m, protectedContext, onToggleProtection, protectionRequestId, isLast, onEditPrompt, onPreview, onClosePreview, onOpenLink, onOpenFile, onOpenFolder, onRequestBranch, onOpenTimeSkip, timeSkipDone, timeSkipReal, timeSkipRun, }: {
     message: ChatMessage;
+    protectedContext: boolean;
+    protectionRequestId?: string;
+    onToggleProtection?: (requestId: string, enabled: boolean) => Promise<void>;
     isLast: boolean;
     onEditPrompt: (text: string) => void;
     onPreview: (a: PreviewArtifact) => void;
@@ -1089,6 +1159,10 @@ function MessageView({ message: m, isLast, onEditPrompt, onPreview, onClosePrevi
     const handleOpenFile = useCallback((filePath: string, fileName: string) => onOpenFile(filePath, fileName, contentRef.current), [onOpenFile]);
     // #5993: which of this message's numbered quotes still have their source message in the chat ('1' / '0' each; '' when it has none), so a deleted source shows its label without the jump
     const quoteSourcesHere = useStore(s => m.quotes?.length ? m.quotes.map(q => s.sessions.find(x => x.id === activeSession)?.messages.some(y => y.id === q.messageId) ? '1' : '0').join('') : '');
+    const protectionAction = onToggleProtection && protectionRequestId && <button type="button" className="st-btn st-btn--icon" aria-pressed={protectedContext}
+        disabled={streaming} title={tr(protectedContext ? 'Unpin protected message' : 'Protect message from context compaction')}
+        aria-label={tr(protectedContext ? 'Unpin protected message' : 'Protect message from context compaction')}
+        onClick={() => void onToggleProtection(protectionRequestId, !protectedContext)}><Icon name="pin" size={15}/></button>;
     if (m.role === 'user') {
         const followUp = isLiveFollowUp(m);
         return (<div className={cx('st-msg st-msg--user', followUp && 'st-msg--follow-up')} data-message-id={m.id} onMouseEnter={() => setSentTime(relTime(m.at))} onFocus={() => setSentTime(relTime(m.at))}>
@@ -1096,6 +1170,8 @@ function MessageView({ message: m, isLast, onEditPrompt, onPreview, onClosePrevi
         <div className="st-msg__meta">
           <time dateTime={m.at} title={tr(new Date(m.at).toLocaleString(localeTag()))}>{followUp ? new Date(m.at).toLocaleTimeString(localeTag(), { timeStyle: 'medium' }) : tr(sentTime)}</time>
           <span className="st-msg__actions">
+            {protectedContext && <span title={tr('Protected from context compaction')}>{tr('Protected')}</span>}
+            {protectionAction}
             <CopyBtn text={m.content} label="Message" title="Copy message"/>
             <IconBtn name="refresh" title={tr("Rewind to here")} disabled={streaming} onClick={() => {
                 const prompt = rewindTo(m.id);
@@ -1143,6 +1219,8 @@ function MessageView({ message: m, isLast, onEditPrompt, onPreview, onClosePrevi
 
       {tr(!m.streaming && !m.timeSkipId && (m.content || m.error) ? (<div className="st-msg__meta">
           <span className="st-msg__actions">
+            {protectedContext && <span title={tr('Protected from context compaction')}>{tr('Protected')}</span>}
+            {protectionAction}
             <CopyBtn text={m.content} label="Response" title="Copy response" size={16}/>
             <IconBtn name="refresh" title={tr("Ask again")} size={16} onClick={() => void retryLast(m.id)}/>
             <IconBtn name="quote" title={tr("Quote")} size={16} onClick={() => activeSession && addQuote(activeSession, m.content, m.id, 'assistant')}/>

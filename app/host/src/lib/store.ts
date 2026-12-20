@@ -2316,10 +2316,11 @@ export async function approvePlan(sessionId: string, planId: string) {
 /** "Start as goal" (and Resume on a paused plan): the host streams the run like any chat turn. */
 export async function startPlanGoal(planId: string) { await sendMessage('', { planId }); }
 
-export async function sendMessage(text: string, options: { fromLoop?: boolean; goalAction?: 'resume'; planId?: string; shown?: string; title?: string; markdown?: boolean; reattach?: string; requestId?: string; wake?: boolean } = {}) {
+export async function sendMessage(text: string, options: { protectContext?: boolean; fromLoop?: boolean; goalAction?: 'resume'; planId?: string; shown?: string; title?: string; markdown?: boolean; reattach?: string; requestId?: string; wake?: boolean } = {}) {
   // `reattach`: a turn the host is still running for this chat (or finished while the page was away) is taken over again after a reload, not started.
   const reattach = options.reattach;
   if (state.streaming && !reattach) {
+    if (options.protectContext) { pushToast('info', 'Wait for the current reply before sending a protected message'); return; }
     // Typed while the assistant works: behind a running goal it waits in the queue; otherwise there is nothing to do but wait.
     const waiting = state.activeSession, line = text.trim();
     if (waiting && line && !options.planId && !options.goalAction) {
@@ -2349,7 +2350,7 @@ export async function sendMessage(text: string, options: { fromLoop?: boolean; g
   const pictureCheck=pictureStatus(nativeState(),state.remoteModel,state.providers);
   if(!reattach&&pendingChatPhotos(state.activeSession).length&&!pictureCheck.ok){pushToast('error','This model cannot read pictures',tr(pictureCheck.message));return;}
   const pictures=reattach?[]:takeChatPhotos(state.activeSession);
-  const body=text.trim()||(pictures.length?'Describe this picture.':'');
+  const body=(options.protectContext ? text : text.trim())||(pictures.length?'Describe this picture.':'');
   if(!body&&!resume&&!planStart&&!reattach)return;
 
   let sessionId = reattach ?? state.activeSession;
@@ -2442,6 +2443,7 @@ export async function sendMessage(text: string, options: { fromLoop?: boolean; g
       reattach ? '/api/chat/attach' : planStart ? '/api/plan/start-goal' : '/api/chat/stream',
       reattach ? { sessionId, ...(options.requestId ? { requestId: options.requestId } : {}) } : {
         sessionId,
+        ...(options.protectContext ? { protectContext: true } : {}),
         ...(planStart ? { planId: planStart } : {}),
         ...(resume ? { goalAction: 'resume' } : planStart ? {} : { message: options.shown ? body : body }),
         history:await (async()=>{
@@ -2474,7 +2476,9 @@ export async function sendMessage(text: string, options: { fromLoop?: boolean; g
         if (type === 'start' && frame.agent === true) { const turn = liveTurns.get(sessionId); if (turn) turn.agent = true; }
         // The host has a turn to take over: the failure the page wrote when it lost the stream no longer applies.
         if (type === 'start' && frame.resumed === true) patchAssistant(m => ({ ...m, error: undefined, errorCode: undefined }));
-        if (type === 'queued') {
+        if (type === 'prompt-admitted' && !reattach && typeof frame.requestId === 'string') {
+          patchSession(sessionId, session => ({ ...session, messages: session.messages.map(message => message.id === userMsg.id ? { ...message, requestId: String(frame.requestId) } : message) }));
+        } else if (type === 'queued') {
           patchAssistant(m => ({ ...m, requestId: String(frame.requestId) }));
         } else if (type === 'start') {
           patchAssistant((m) => ({ ...m, demo: frame.demo === true, remoteModel: frame.remoteModel === true, requestId: typeof frame.requestId === 'string' ? frame.requestId : m.requestId, model: String(frame.model), contextMax: Number(frame.contextMax), skillsUsed: Array.isArray(frame.skills) ? frame.skills.map(String) : [] }));
