@@ -80,12 +80,13 @@ export function locateCompactions(events, requestIds) {
 }
 
 /**
- * `live` is what the running Harness holds now (its log on disk can lag behind a summary it just wrote), or null when it is not running.
+ * `live` is what the running Harness holds now (its log on disk can lag behind a summary it just wrote; the log wins where both have an event), or null when it is not running.
  * The two are joined by sequence number: the log has the older events the live window no longer reaches.
  */
 export async function readCompactions(home, sessionId, requestIds, live = null) {
   const file = sessionLog(home, sessionId);
   const bySeq = new Map((file ? await readEvents(file) : []).map(event => [event.seq, event]));
-  for (const event of live ?? []) { const kept = keptEvent(event); if (kept) bySeq.set(kept.seq, kept); }
+  // The live view is a projection that can carry the same events in another shape: it only adds what the log does not have yet.
+  for (const event of live ?? []) { const kept = keptEvent(event); if (kept && !bySeq.has(kept.seq)) bySeq.set(kept.seq, kept); }
   return locateCompactions([...bySeq.values()].sort((a, b) => a.seq - b.seq), requestIds);
 }
