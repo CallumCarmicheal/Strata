@@ -37,6 +37,7 @@ import { requirementOf, StepEvidence } from './plan-brief.mjs';
 import { cutNotice, cutNudge } from './reply-cut.mjs';
 import { MarkerStore, MAX_TOOL_FIXES, FIXING_STATUS, correctionText, endNote } from './tool-fix.mjs';
 import { watchForWake } from './wake-watch.mjs';
+import { readCompactions } from './compaction-history.mjs';
 import { findProtectablePrompt, findProtectableReply, hasProtectedMessages, isProtectedRequest, protectedPromptPrefix, protectionAvailable, setMessageProtection } from './context-protection.mjs';
 
 /**
@@ -348,6 +349,11 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
   function contextProtection(chatId, requestIds) {
     const sessionId = sessionMap[chatId]?.sessionId;
     return { available: canProtectContext(), protectedIds: sessionId ? requestIds.filter(id => isProtectedRequest(protectionIndex, sessionId, id)) : [] };
+  }
+
+  async function compactions(chatId, requestIds) {
+    const sessionId = sessionMap[chatId]?.sessionId;
+    return sessionId ? readCompactions(home, sessionId, requestIds) : [];
   }
 
   async function changeContextProtection(chatId, requestId, protect) {
@@ -2365,7 +2371,7 @@ ${note.text}
       ?? null;
   }
 
-  return { canProtectContext, contextProtection, changeContextProtection, chatHasProtection, prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
+  return { canProtectContext, contextProtection, compactions, changeContextProtection, chatHasProtection, prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
 }
 
 /** A goal that stopped by itself, in words. */

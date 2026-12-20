@@ -2457,6 +2457,14 @@ async function api(req, res, path, method, url) {
     const ids = Array.isArray(body.requestIds) ? body.requestIds.slice(0, 5000).filter(validId) : [];
     return json(res, 200, agent.contextProtection(chatId, ids));
   }
+  // Where this chat was summarized to make room, and the summary the model has instead.
+  if (path === '/api/chat/compactions' && method === 'POST') {
+    const body = await readBody(req);
+    if (!validChatId(body.sessionId)) return error(res, 400, 'That is not a chat id.');
+    const ids = Array.isArray(body.requestIds) ? body.requestIds.slice(0, 5000).filter(id => typeof id === 'string') : [];
+    try { return json(res, 200, { compactions: await agent.compactions(body.sessionId, ids) }); }
+    catch (e) { return error(res, 500, e.message); }
+  }
   if (path === '/api/chat/steer' && method === 'POST') {
     const { sessionId, message } = await readBody(req);
     if (!validChatId(sessionId)) return error(res, 400, 'That is not a chat id.');

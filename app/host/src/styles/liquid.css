@@ -7091,7 +7091,50 @@ input[type='checkbox']:checked,
   opacity: 1;
 }
 
-
-
-
-
+/* Where the chat was summarized: a rule across the conversation, opened to read the summary. */
+.compaction-marker {
+  margin: 18px 0;
+  color: var(--st-ink-muted);
+  font-size: var(--st-fs-xs);
+}
+.compaction-marker > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.compaction-marker > summary::-webkit-details-marker { display: none; }
+.compaction-marker > summary::before,
+.compaction-marker > summary::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--st-line);
+}
+.compaction-marker__label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.compaction-marker > summary:hover .compaction-marker__label { color: var(--st-ink); }
+.compaction-marker__label .muted { font-weight: 400; }
+.compaction-marker__chev {
+  transform: rotate(-90deg);
+  transition: transform var(--st-t-control) var(--st-ease-standard);
+}
+.compaction-marker[open] .compaction-marker__chev { transform: rotate(0deg); }
+.compaction-marker[data-replaced='true'] { opacity: .75; }
+.compaction-marker__body {
+  max-height: 60vh;
+  margin-top: 12px;
+  padding: 14px 18px;
+  overflow: auto;
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: var(--st-surface-2);
+  color: var(--st-ink-soft);
+  font-size: var(--st-fs-sm);
+}

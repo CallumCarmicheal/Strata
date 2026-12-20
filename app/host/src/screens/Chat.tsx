@@ -1,6 +1,7 @@
 import {localeTag} from '../lib/i18n';
 import { tr } from '../lib/i18n';
 import { api } from '../lib/client';
+import { CompactionMarker, placeCompactions, type Compaction } from '../components/CompactionMarker';
 import { parseContextProtection } from '../lib/context-protection';
 import { sessionTitle } from '../lib/session-title';
 import { pauseForUpdate, resumeAfterUpdate } from '../lib/agent-pause';
@@ -48,7 +49,7 @@ import { openExternal } from '../lib/open-external';
 import { busyPlan, isLiveFollowUp, parkedReady } from '../lib/while-busy';
 import { composeNumbered, composeQuoted, parseQuoted, rememberQuoteSources, type Quote, type QuoteSource } from '../lib/quotes';
 /** Chat — talk to the one loaded model. */
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Markdown } from '../components/Markdown';
 import { Btn, Dialog, Icon, IconBtn, ErrorNotice, type IconName } from '../components/ui';
 import { composerCap, scrollBehavior } from '../lib/responsive';
@@ -114,6 +115,16 @@ export function ChatScreen() {
         }).then(view => { if (active) setProtection({ ...view, sessionId: protectionKey }); }).catch(() => {});
         return () => { active = false; };
     }, [protectionKey, protectionIdsKey, streaming]);
+    const [compactions, setCompactions] = useState<{ sessionId: string; items: Compaction[] } | null>(null);
+    useEffect(() => {
+        let active = true;
+        if (!streaming && protectionKey) void api.post<{ compactions: Compaction[] }>('/api/chat/compactions', {
+            sessionId: protectionKey, requestIds: protectionIdsKey.split(',').map(id => id.replace(/:assistant$/, '')),
+        }).then(view => { if (active) setCompactions({ sessionId: protectionKey, items: view.compactions }); }).catch(() => {});
+        return () => { active = false; };
+    }, [protectionKey, protectionIdsKey, streaming, messageCount]);
+    const compactionsAfter = useMemo(() => placeCompactions(compactions?.sessionId === protectionKey ? compactions.items : [], session?.messages ?? [], promptIds),
+        [compactions, protectionKey, session?.messages, promptIds]);
     const toggleProtected = useCallback(async (requestId: string, enabled: boolean) => {
         try {
             const view = await api.post<{ available: boolean }>('/api/chat/context-protection', { sessionId: protectionKey, requestId, protected: enabled });
@@ -680,6 +691,7 @@ export function ChatScreen() {
     const onComposerKey = useCallback((_e: React.KeyboardEvent) => { }, []);
     const pinnedMessages = session?.messages.filter(message => protectedIds.includes(promptIds.get(message.id) ?? '')) ?? [];
     const estimatedTokens = (text: string) => Math.ceil(new TextEncoder().encode(text).length / 4);
+    const compactionMarkers = (messageId: string) => compactionsAfter.get(messageId)?.map(item => <CompactionMarker key={item.id} compaction={item} onOpenLink={messageHandlers.onOpenLink}/>);
     const protectionControls = (canProtect || pinnedMessages.length > 0) && <>
         <button type="button" className="composer-choice" title={tr('Protect the next message from context compaction')} aria-label={tr('Protect the next message from context compaction')} aria-pressed={protectNext} disabled={!canProtect || streaming} onClick={() => setProtectNext(value => !value)}>
             <Icon name="pin" size={15}/>{protectNext ? tr('Protected') : tr('Protect')}
@@ -748,7 +760,7 @@ export function ChatScreen() {
 
             <div className="chat__inner">
               {tr(session.messages.length === 0 ? (session.statsAvailable === false ? <p className="small muted">{tr("Editing from an earlier message. Update the prompt below.")}</p> :
-            <UsageDashboard loaded={!!loaded} onPickPrompt={(text) => { composerRef.current?.setDraft(text); requestAnimationFrame(() => textarea.current?.focus()); }}/>) : (session.messages.map((m, i) => (<Message key={m.id} message={m} protectedContext={protectedIds.includes(promptIds.get(m.id) ?? '')} onToggleProtection={canProtect && promptIds.has(m.id) ? toggleProtected : undefined} protectionRequestId={promptIds.get(m.id)} isLast={i === session.messages.length - 1} onEditPrompt={messageHandlers.onEditPrompt} onPreview={messageHandlers.onPreview} onClosePreview={messageHandlers.onClosePreview} onOpenTimeSkip={messageHandlers.onOpenTimeSkip} timeSkipDone={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.completedAt} timeSkipReal={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.job} timeSkipRun={allTimeSkipRuns.find(r => r.id === m.timeSkipId)} onOpenLink={messageHandlers.onOpenLink} onOpenFile={messageHandlers.onOpenFile} onOpenFolder={messageHandlers.onOpenFolder} onRequestBranch={messageHandlers.onRequestBranch}/>))))}
+            <UsageDashboard loaded={!!loaded} onPickPrompt={(text) => { composerRef.current?.setDraft(text); requestAnimationFrame(() => textarea.current?.focus()); }}/>) : (<>{compactionMarkers('')}{session.messages.map((m, i) => (<Fragment key={m.id}><Message message={m} protectedContext={protectedIds.includes(promptIds.get(m.id) ?? '')} onToggleProtection={canProtect && promptIds.has(m.id) ? toggleProtected : undefined} protectionRequestId={promptIds.get(m.id)} isLast={i === session.messages.length - 1} onEditPrompt={messageHandlers.onEditPrompt} onPreview={messageHandlers.onPreview} onClosePreview={messageHandlers.onClosePreview} onOpenTimeSkip={messageHandlers.onOpenTimeSkip} timeSkipDone={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.completedAt} timeSkipReal={!!allTimeSkipRuns.find(r => r.id === m.timeSkipId)?.job} timeSkipRun={allTimeSkipRuns.find(r => r.id === m.timeSkipId)} onOpenLink={messageHandlers.onOpenLink} onOpenFile={messageHandlers.onOpenFile} onOpenFolder={messageHandlers.onOpenFolder} onRequestBranch={messageHandlers.onRequestBranch}/>{compactionMarkers(m.id)}</Fragment>))}</>))}
               <QueuedMessages chatId={session.id}/>
             </div>
           </div>
