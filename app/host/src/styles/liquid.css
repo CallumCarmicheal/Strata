@@ -7178,3 +7178,28 @@ input[type='checkbox']:checked,
 .settings-memories__content { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--st-ink); margin: 2px 0 4px; }
 .settings-memories__meta { display: block; }
 .settings-memories__stale { display: inline-flex; align-items: center; gap: 4px; color: var(--st-warn, #d8a03a); }
+
+/* Pinned messages: a soft amber tint and a pin that stays visible. */
+.st-msg { --st-pin-tone: 214 170 96; }
+.st-msg[data-pinned] .st-bubble { position: relative; }
+.st-msg--user[data-pinned] .st-bubble {
+  background-image: linear-gradient(rgb(var(--st-pin-tone) / 0.11), rgb(var(--st-pin-tone) / 0.11));
+  box-shadow: inset 0 0 0 1px rgb(var(--st-pin-tone) / 0.32);
+}
+.st-msg--assistant[data-pinned] .st-bubble {
+  background-image: linear-gradient(90deg, rgb(var(--st-pin-tone) / 0.07), transparent 70%);
+  box-shadow: inset 2px 0 0 rgb(var(--st-pin-tone) / 0.45);
+  border-radius: 6px;
+  padding-left: 12px;
+}
+.st-msg__pin-mark {
+  position: absolute; top: -9px; z-index: 1;
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border-radius: 50%; border: 1px solid rgb(var(--st-pin-tone) / 0.45);
+  background: color-mix(in srgb, rgb(var(--st-pin-tone)) 16%, var(--st-surface, #1b1f27));
+  color: rgb(var(--st-pin-tone) / 0.95); cursor: default;
+}
+.st-msg--user .st-msg__pin-mark { left: -9px; }
+.st-msg--assistant .st-msg__pin-mark { left: -10px; }
+button.st-msg__pin-mark { cursor: pointer; }
+button.st-msg__pin-mark:hover:not(:disabled) { background: color-mix(in srgb, rgb(var(--st-pin-tone)) 28%, var(--st-surface, #1b1f27)); }
