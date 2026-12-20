@@ -14,7 +14,6 @@ import { basename, extname, join } from 'node:path';
 export const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
-export const MAX_IMAGES = 4;
 
 const safeName = name => String(name ?? 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'file';
 
@@ -108,7 +107,6 @@ export function createUploads({ dir, folderOf, attachments }) {
     /** The pictures a message names (imageIds), as data addresses the engine and the agent take. */
     dataUrls(chatId, ids) {
       const list = Array.isArray(ids) ? ids : [];
-      if (list.length > MAX_IMAGES) throw new Error(`Attach up to ${MAX_IMAGES} pictures per message.`);
       return list.map(id => {
         const img = this.image(id);
         if (!img || (img.chatId && chatId && img.chatId !== chatId)) throw new Error('A picture is no longer available. Attach it again.');

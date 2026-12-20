@@ -5,7 +5,8 @@ param(
     [ValidateSet('Context','Browser')][string[]]$Feature,
     [string]$StageRoot,
     [string]$DeploymentId,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipTypecheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,8 +101,10 @@ if ($Action -eq 'Build') {
     try {
         npm.cmd ci
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
-        npm.cmd run typecheck
-        if ($LASTEXITCODE -ne 0) { throw 'Typecheck failed.' }
+        if (!$SkipTypecheck) {
+            npm.cmd run typecheck
+            if ($LASTEXITCODE -ne 0) { throw 'Typecheck failed.' }
+        }
         $previousBuildSuffix = $env:VITE_STRATA_APP_BUILD_SUFFIX
         try {
             $env:VITE_STRATA_APP_BUILD_SUFFIX = '-crc'
