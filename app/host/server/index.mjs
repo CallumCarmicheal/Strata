@@ -1285,6 +1285,16 @@ async function api(req, res, path, method, url) {
       const out = await visualBrowser.setViewport(sid, { preset: body.preset ?? 'desktop' });
       return json(res, 200, { state: visualBrowser.getState(sid), snapshot: out.snapshot });
     }
+    if (path === '/api/visual-browser/mode' && method === 'POST') {
+      const body = await readBody(req);
+      const sid = String(body.sessionId ?? '').trim();
+      if (!sid || !['external', 'embedded'].includes(body.mode)) return error(res, 400, 'Invalid browser mode request.');
+      try {
+        return json(res, 200, { state: await visualBrowser.setMode(sid, body.mode) });
+      } catch (e) {
+        return error(res, 409, e.message);
+      }
+    }
     if (path === '/api/visual-browser/close' && method === 'POST') {
       const body = await readBody(req);
       const sid = String(body.sessionId ?? '').trim();

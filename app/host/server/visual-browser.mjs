@@ -282,6 +282,7 @@ class CdpConnection {
         p.reject(new Error('Browser connection closed.'));
       }
       this.pending.clear();
+      for (const fn of this.events.get('disconnect') ?? []) fn();
     });
   }
 
@@ -342,6 +343,7 @@ export function createVisualBrowserManager({
   maxSessions = MAX_SESSIONS,
   screencastIdleMs = SCREENCAST_IDLE_MS,
   sweepOnInit = true,
+  detachable = process.platform === 'win32' && process.env.STRATA_DETACHABLE_BROWSER === '1',
 } = {}) {
   if (sweepOnInit) {
     try { sweepTempDirs(); } catch { /* best effort */ }
@@ -355,6 +357,8 @@ export function createVisualBrowserManager({
     return {
       sessionId: sess.sessionId,
       active: sess.active,
+      detachable,
+      mode: sess.mode,
       status: sess.status,
       url: sess.url,
       displayUrl: sess.displayUrl,
@@ -378,7 +382,9 @@ export function createVisualBrowserManager({
 
   function touchIdle(sess) {
     if (sess.idleTimer) clearTimeout(sess.idleTimer);
-    sess.idleTimer = setTimeout(() => { void closeSession(sess.sessionId); }, IDLE_TTL_MS);
+    sess.idleTimer = null;
+    if (sess.mode === 'external') return;
+    sess.idleTimer = setTimeout(() => { void closeSession(sess.sessionId, sess); }, IDLE_TTL_MS);
     sess.idleTimer.unref?.();
   }
 
@@ -395,7 +401,7 @@ export function createVisualBrowserManager({
   }
 
   async function ensureScreencast(sess) {
-    if (!sess.cdp || sess.cdp.closed) return;
+    if (!sess.cdp || sess.cdp.closed || sess.mode === 'external') return;
     if (!sess.screencastActive) {
       sess.screencastActive = true;
       await sess.cdp.send('Page.startScreencast', {
@@ -422,7 +428,7 @@ export function createVisualBrowserManager({
     const profileDir = mkdtempSync(join(tmpdir(), 'strata-vbrowser-'));
     sess.profileDir = profileDir;
     const args = [
-      '--headless=new',
+      detachable ? '--start-minimized' : '--headless=new',
       '--remote-debugging-port=0',
       '--remote-allow-origins=*',
       `--user-data-dir=${profileDir}`,
@@ -443,7 +449,7 @@ export function createVisualBrowserManager({
       '--disable-gpu-sandbox',
       'about:blank',
     ];
-    const proc = spawn(found.path, args, { env: externalEnvironment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });   // #9349: the environment the AppImage was started from (its LD_LIBRARY_PATH breaks the system browser)
+    const proc = spawn(found.path, args, { env: externalEnvironment(), windowsHide: !detachable, stdio: ['ignore', 'pipe', 'pipe'] });   // #9349: the environment the AppImage was started from (its LD_LIBRARY_PATH breaks the system browser)
     sess.proc = proc;
     sess.browserLog = '';                                  // the end of what the browser printed: said with a navigation that timed out
     // (Chrome's own updater prints its verbose lines on the same stream; they say nothing about a stuck page and used to fill the whole 2000 characters)
@@ -494,6 +500,13 @@ export function createVisualBrowserManager({
     const ws = await connectWebSocket(pageWsUrl);
     const cdp = new CdpConnection(ws);
     sess.cdp = cdp;
+    cdp.on('disconnect', () => { void closeSession(sess.sessionId, sess); });
+    if (sessions.get(sess.sessionId) !== sess) throw new Error('Browser session closed during startup.');
+    if (detachable) {
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      sess.windowId = windowId;
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+    }
 
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
@@ -552,6 +565,9 @@ export function createVisualBrowserManager({
         sessionId: id,
         stageToken,
         active: true,
+        mode: 'embedded',
+        windowId: null,
+        changingMode: false,
         status: 'browsing',
         url: 'about:blank',
         displayUrl: '',
@@ -580,7 +596,10 @@ export function createVisualBrowserManager({
     touchIdle(sess);
     if (!sess.cdp || sess.cdp.closed) {
       if (!sess.starting) {
-        sess.starting = spawnCdpSession(sess).finally(() => { sess.starting = null; });
+        sess.starting = spawnCdpSession(sess).catch(async error => {
+          await closeSession(id, sess);
+          throw error;
+        }).finally(() => { sess.starting = null; });
       }
       await sess.starting;
     } else {
@@ -781,9 +800,9 @@ export function createVisualBrowserManager({
     return snap;
   }
 
-  async function closeSession(sessionId) {
+  async function closeSession(sessionId, expected = null) {
     const sess = sessions.get(String(sessionId));
-    if (!sess) return;
+    if (!sess || (expected && sess !== expected)) return;
     sessions.delete(String(sessionId));
     stagePages.delete(sess.stageToken);
     if (sess.idleTimer) clearTimeout(sess.idleTimer);
@@ -793,6 +812,7 @@ export function createVisualBrowserManager({
     sess.status = 'idle';
     sess.highlight = null;
     sess.cursor = { ...sess.cursor, visible: false, clicking: false, label: null };
+    emit(sess, false);
     if (sess.cdp && !sess.cdp.closed) {
       try { await sess.cdp.call('Browser.close', {}, 400); } catch {}
     }
@@ -813,7 +833,6 @@ export function createVisualBrowserManager({
       setTimeout(() => { try { rmSync(userDataDir, { recursive: true, force: true }); } catch {} }, 800).unref?.();
       setTimeout(() => { try { rmSync(userDataDir, { recursive: true, force: true }); } catch {} }, 3000).unref?.();
     }
-    emit(sess, false);
   }
 
   return {
@@ -833,6 +852,35 @@ export function createVisualBrowserManager({
     async close(sessionId) {
       if (sessionId) await closeSession(sessionId);
       else await Promise.allSettled([...sessions.keys()].map(id => closeSession(id)));
+    },
+
+    async setMode(sessionId, mode) {
+      const sess = sessions.get(String(sessionId));
+      if (!detachable) throw new Error('A separate browser window is unavailable.');
+      if (!sess?.cdp || sess.cdp.closed || sess.starting || sess.windowId == null) throw new Error('Browser session is unavailable.');
+      if (sess.changingMode) throw new Error('Browser window is already changing mode.');
+      if (sess.mode === mode) return publicView(sess);
+      sess.changingMode = true;
+      try {
+        const windowState = mode === 'external' ? 'normal' : 'minimized';
+        await sess.cdp.send('Browser.setWindowBounds', { windowId: sess.windowId, bounds: { windowState } }, 4000);
+        sess.mode = mode;
+        touchIdle(sess);
+        if (mode === 'external') {
+          if (sess.screencastTimer) clearTimeout(sess.screencastTimer);
+          sess.screencastActive = false;
+          await sess.cdp.send('Page.stopScreencast', {}, 2000).catch(() => {});
+          await sess.cdp.send('Page.bringToFront', {}, 2000).catch(() => {});
+        } else {
+          await ensureScreencast(sess);
+          await captureFrame(sess);
+        }
+        if (sessions.get(sess.sessionId) !== sess) throw new Error('Browser session closed while changing mode.');
+        emit(sess);
+        return publicView(sess);
+      } finally {
+        sess.changingMode = false;
+      }
     },
 
     async search(sessionId, { query, maxResults = 8 }, signal) {
