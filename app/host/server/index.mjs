@@ -30,7 +30,7 @@ import { findBrowser, findPlaywrightMcp } from './agent/browser-probe.mjs';
 import { createVisualBrowserManager } from './visual-browser.mjs';
 import { executeVisualBrowserTool, shouldUseVisualBrowser } from './visual-browser-tools.mjs';
 import { runVisualBrowserTurn } from './visual-agent-loop.mjs';
-import { createCognitiveMemoryStore } from './cognitive-memory.mjs';
+import { createCognitiveMemoryStore, normalizeWorkspaceKey } from './cognitive-memory.mjs';
 import { createWorkspaceIndexManager } from './workspace-index.mjs';
 import { buildTitleMessages, cleanGeneratedTitle } from './chat-title.mjs';
 /**
@@ -1360,6 +1360,28 @@ async function api(req, res, path, method, url) {
     }
     return WORKSPACE;
   };
+  // The Memories page in Settings: every place that has memories, one place's memories, and a person's edit.
+  const memoryAreaPath = wsPath => {
+    const key = normalizeWorkspaceKey(typeof wsPath === 'string' ? wsPath : '');
+    return key ? cognitiveMemoryStore.areas().find(area => area.key === key)?.workspacePath ?? null : null;
+  };
+  if (path === '/api/memory/areas' && method === 'GET') return json(res, 200, { areas: cognitiveMemoryStore.areas() });
+  if (path === '/api/memory/area' && method === 'GET') {
+    // An area's key as areas() gives it ('' for global).
+    return json(res, 200, { memories: cognitiveMemoryStore.listArea({ key: url.searchParams.get('key') ?? '' }) });
+  }
+  if (path.startsWith('/api/memory/') && method === 'PATCH') {
+    const body = await readBody(req);
+    let workspacePath;
+    if (body.scope === 'workspace') {
+      workspacePath = resolveKnownWorkspace(null, body.workspacePath) ?? memoryAreaPath(body.workspacePath);
+      if (!workspacePath) return error(res, 403, 'That folder is not in your workspaces.');
+    }
+    try {
+      const memory = cognitiveMemoryStore.edit(decodeURIComponent(path.slice('/api/memory/'.length)), { title: body.title, content: body.content, kind: body.kind, scope: body.scope, workspacePath });
+      return memory ? json(res, 200, { memory }) : error(res, 404, 'That memory no longer exists.');
+    } catch (e) { return error(res, 400, e.message ?? 'Could not save memory.'); }
+  }
   if (path === '/api/memory' && method === 'GET') {
     const wsPath = resolveKnownWorkspace(url.searchParams.get('workspaceId'), url.searchParams.get('workspacePath'));
     if (!wsPath) return error(res, 403, 'That folder is not in your workspaces.');
@@ -1371,7 +1393,7 @@ async function api(req, res, path, method, url) {
   }
   if (path === '/api/memory' && method === 'POST') {
     const body = await readBody(req);
-    const wsPath = resolveKnownWorkspace(body.workspaceId, body.workspacePath);
+    const wsPath = resolveKnownWorkspace(body.workspaceId, body.workspacePath) ?? memoryAreaPath(body.workspacePath);
     if (!wsPath) return error(res, 403, 'That folder is not in your workspaces.');
     try {
       const out = cognitiveMemoryStore.remember({

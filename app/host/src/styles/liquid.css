@@ -7168,3 +7168,13 @@ input[type='checkbox']:checked,
 .compaction-panel__reasoning p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compaction-marker__body :is(h1, h2) { margin: 16px 0 6px; font-size: var(--st-fs-md); }
 .compaction-marker__body :is(h3, h4) { margin: 12px 0 4px; font-size: var(--st-fs-sm); }
+
+/* Settings -> Memories */
+.settings-memories__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.settings-memories__filter { flex: 1; min-width: 140px; }
+.settings-memories__path { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; overflow-wrap: anywhere; }
+.settings-memories .st-card { margin-top: 10px; }
+.settings-memories__title { overflow-wrap: anywhere; }
+.settings-memories__content { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--st-ink); margin: 2px 0 4px; }
+.settings-memories__meta { display: block; }
+.settings-memories__stale { display: inline-flex; align-items: center; gap: 4px; color: var(--st-warn, #d8a03a); }

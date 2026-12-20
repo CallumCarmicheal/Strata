@@ -423,6 +423,55 @@ export function createCognitiveMemoryStore({ dataDir }) {
     return stmtCandidates.all(wsKey).slice(0, cap).map(r => hydrateRow(r, workspacePath));
   }
 
+  /** Every place that has memories: the global scope (key '') and each folder, newest first. For the Memories page. */
+  function areas() {
+    if (!hasDb()) return [];
+    ensureDb();
+    return db.prepare(`
+      SELECT scope, workspace_key AS key, MAX(workspace_path) AS workspacePath, COUNT(*) AS count, MAX(updated_at) AS updatedAt
+      FROM memories GROUP BY scope, workspace_key ORDER BY scope = 'global' DESC, updatedAt DESC
+    `).all().map(row => ({ scope: row.scope, key: row.key, workspacePath: row.workspacePath || null, count: row.count, updatedAt: row.updatedAt }));
+  }
+
+  /** The memories of one place only: `key` '' is the global scope, otherwise a folder's key from areas() or normalizeWorkspaceKey(). */
+  function listArea({ key = '', limit = 200 } = {}) {
+    if (!hasDb()) return [];
+    ensureDb();
+    const cap = Math.max(1, Math.min(MAX_MEMORIES_PER_SCOPE, Number(limit) || 200));
+    const rows = key
+      ? db.prepare(`SELECT * FROM memories WHERE scope = 'workspace' AND workspace_key = ? ORDER BY updated_at DESC LIMIT ?`).all(String(key), cap)
+      : db.prepare(`SELECT * FROM memories WHERE scope = 'global' ORDER BY updated_at DESC LIMIT ?`).all(cap);
+    return rows.map(row => hydrateRow(row));
+  }
+
+  /**
+   * A person's change to one memory: its words, its kind, and where it applies (global, or a folder). Its cited files and use count are
+   * kept. Returns null when there is no such memory.
+   */
+  function edit(id, { title, content, kind, scope, workspacePath } = {}) {
+    const { stmtById, stmtDeleteFts, stmtInsertFts } = ensureDb();
+    const row = stmtById.get(String(id ?? ''));
+    if (!row) return null;
+    const cleanContent = content === undefined ? row.content : String(content ?? '').trim().slice(0, 4000);
+    if (!cleanContent) throw new Error('Memory content cannot be empty.');
+    const cleanTitle = title === undefined ? row.title : (String(title ?? '').trim().slice(0, 160) || cleanContent.split(/\r?\n/)[0].slice(0, 160) || 'Note');
+    const normKind = kind === undefined ? row.kind : VALID_KINDS.has(kind) ? kind : row.kind;
+    let finalScope = row.scope, wsKey = row.workspace_key, wsPath = row.workspace_path;
+    if (scope === 'global') { finalScope = 'global'; wsKey = ''; wsPath = ''; }
+    else if (scope === 'workspace' && typeof workspacePath === 'string' && normalizeWorkspaceKey(workspacePath)) {
+      finalScope = 'workspace'; wsKey = normalizeWorkspaceKey(workspacePath); wsPath = workspacePath.trim();
+    }
+    let tags = [];
+    try { tags = JSON.parse(row.tags_json); } catch { tags = []; }
+    const vec = embedTextInt8(`${cleanTitle}\n${cleanContent}\n${tags.join(' ')}`);
+    db.prepare(`UPDATE memories SET scope = ?, workspace_key = ?, workspace_path = ?, kind = ?, title = ?, content = ?, source = 'user', embedding = ?, updated_at = ? WHERE id = ?`)
+      .run(finalScope, wsKey, wsPath, normKind, cleanTitle, cleanContent, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength), new Date().toISOString(), row.id);
+    stmtDeleteFts.run(row.id);
+    stmtInsertFts.run(row.id, cleanTitle, cleanContent, tags.join(' '), normKind);
+    enforceCap(finalScope, wsKey);
+    return hydrateRow(stmtById.get(row.id));
+  }
+
   function forget({ id = null, query = null, workspacePath = '' } = {}) {
     if (!hasDb()) return { removed: 0, ids: [] };
     const { stmtById, stmtDelete, stmtDeleteFts } = ensureDb();
@@ -564,5 +613,5 @@ export function createCognitiveMemoryStore({ dataDir }) {
     stmts = null;
   }
 
-  return { remember, recall, list, forget, forgetWorkspace, recallForFirstTurn, consolidateTurn, close, dbPath };
+  return { remember, recall, list, areas, listArea, edit, forget, forgetWorkspace, recallForFirstTurn, consolidateTurn, close, dbPath };
 }
