@@ -718,7 +718,10 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
       try {
         try { await select(level); } catch (e) { if (!level || e.code === 'session/not-found' || agentUnreachable(e)) throw e; await select(null); }
       } catch (e) {
-        if (e.code === 'session/not-found') { delete sessionMap[c.id]; persist(); }
+        if (e.code === 'session/not-found') {
+          if (chatHasProtection(c.id)) throw new AgentUnavailable('The Harness session with protected messages is unavailable. The chat was not sent to a replacement session.', 'protected-context-session-unavailable', e.message);
+          retireSession(c, sessionId);
+        }
         throw new AgentUnavailable(`The coding assistant could not use ${route.name}. Pick the model again and retry.`, 'model-unavailable', e.message);
       }
       c.route = wanted; c.routeGeneration = runtime.generation; c.vision = !!route.vision;
