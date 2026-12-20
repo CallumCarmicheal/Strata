@@ -9,6 +9,7 @@ Custom builds show `v0.2.35-crc` in the window title and in Settings. The update
 - Select **Protect** in the composer, or start a plain-text prompt with `/nocompact` on its own line. The modifier is stripped before saving and sending. Use the pin beside a message to change its protection after sending. Open the list beside **Protect** to see pinned messages and approximate token counts.
 - Select **Open browser in separate window** in the visual browser toolbar. The embedded preview stays visible and live beside it, with the virtual cursor and click markers. Select **Hide separate browser window** to minimize the Chrome window. **Close browser** ends that chat's browser session.
 
+- Settings > Tools > **Only read files** narrows **Read and change files** to the read and read image tools. **Run commands** can still change files while it is on.
 - While a chat is compacted, the **Compaction** tab in the right sidebar shows the summary as the model writes it. Reasoning appears there too when the model produces any. Strata turns it off for summaries on models that support that. Set `STRATA_COMPACTION_REASONING=on` before starting Strata to keep it.
 - A dashed line in the chat marks where older messages were compacted. Select it to read the summary the model now has instead. It is read from the Harness session log, so it also appears for compactions made before this build.
 

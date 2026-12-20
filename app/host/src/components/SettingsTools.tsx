@@ -5,7 +5,7 @@ import { tr } from '../lib/i18n';
  * Every row is a switch in the existing Field pattern. Nothing here is a new component: switches, selects, dialogs and buttons are
  * the ones the other Settings panels use. The host owns the truth (GET/PUT /api/agent/tools); a change applies from the next message.
  */
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useImeKeys } from '../lib/ime-keys';
 import { api } from '../lib/client';
 import { pushToast } from '../lib/store';
@@ -41,6 +41,8 @@ export interface ToolsState {
   browser: { enabled: boolean; found: boolean; name: string | null; missing?: 'component' };
   /** #5968: Run as administrator, Windows only (`available`). Off unless the person turned it on. */
   runAsAdmin?: { enabled: boolean; available: boolean };
+  /** Read and change files narrowed to reading. */
+  filesReadOnly?: boolean;
   /** #5737: the folders the assistant may not touch, as the person entered them (the server cleans them). */
   blockedFolders?: string[];
   custom: CustomTool[];
@@ -136,9 +138,14 @@ export function SettingsTools({ preview }: { preview?: ToolsState }) {
     {AREAS.map(area => <section className="settings-section" key={area.id}>
       <h2 className="h4" style={{ marginBottom: 10 }}>{tr(area.title)}</h2>
       <div className="st-card st-card--flush">
-        {state.groups.filter(g => g.area === area.id).map(g => <Field key={g.id} label={tr(g.name)} hint={tr(g.about)}>
+        {state.groups.filter(g => g.area === area.id).map(g => <Fragment key={g.id}><Field label={tr(g.name)} hint={tr(g.about)}>
           <button className="st-toggle" role="switch" aria-checked={g.enabled} aria-label={tr(g.name)} disabled={busy} onClick={() => toggle(g.id, !g.enabled)} />
-        </Field>)}
+        </Field>
+        {g.id === 'files' && g.enabled ? <Field label={tr('Only read files')} hint={tr(state.groups.some(x => x.id === 'shell' && x.enabled)
+            ? 'The assistant can read files and pictures, but not create or edit them. Run commands is on, so it could still change files with a command.'
+            : 'The assistant can read files and pictures, but not create or edit them.')}>
+          <button className="st-toggle" role="switch" aria-checked={state.filesReadOnly === true} aria-label={tr('Only read files')} disabled={busy} onClick={() => void save({ filesReadOnly: state.filesReadOnly !== true })} />
+        </Field> : null}</Fragment>)}
       </div>
     </section>)}
 
