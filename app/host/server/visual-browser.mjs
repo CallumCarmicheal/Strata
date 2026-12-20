@@ -391,7 +391,9 @@ export function createVisualBrowserManager({
 
   function armScreencastIdle(sess) {
     if (sess.screencastTimer) clearTimeout(sess.screencastTimer);
-    if (!(screencastIdleMs > 0)) return;
+    sess.screencastTimer = null;
+    // While the separate window is open the person can use the page directly, so its preview keeps following.
+    if (!(screencastIdleMs > 0) || sess.mode === 'external') return;
     sess.screencastTimer = setTimeout(() => {
       sess.screencastTimer = null;
       if (!sess.active || !sess.cdp || sess.cdp.closed || !sess.screencastActive) return;
@@ -402,7 +404,7 @@ export function createVisualBrowserManager({
   }
 
   async function ensureScreencast(sess) {
-    if (!sess.cdp || sess.cdp.closed || sess.mode === 'external') return;
+    if (!sess.cdp || sess.cdp.closed) return;
     if (!sess.screencastActive) {
       sess.screencastActive = true;
       await sess.cdp.send('Page.startScreencast', {
@@ -867,15 +869,10 @@ export function createVisualBrowserManager({
         await sess.cdp.send('Browser.setWindowBounds', { windowId: sess.windowId, bounds: { windowState } }, 4000);
         sess.mode = mode;
         touchIdle(sess);
-        if (mode === 'external') {
-          if (sess.screencastTimer) clearTimeout(sess.screencastTimer);
-          sess.screencastActive = false;
-          await sess.cdp.send('Page.stopScreencast', {}, 2000).catch(() => {});
-          await sess.cdp.send('Page.bringToFront', {}, 2000).catch(() => {});
-        } else {
-          await ensureScreencast(sess);
-          await captureFrame(sess);
-        }
+        if (mode === 'external') await sess.cdp.send('Page.bringToFront', {}, 2000).catch(() => {});
+        // The preview carries the virtual cursor and click markers, so it stays live in both modes.
+        await ensureScreencast(sess);
+        await captureFrame(sess);
         if (sessions.get(sess.sessionId) !== sess) throw new Error('Browser session closed while changing mode.');
         emit(sess);
         return publicView(sess);

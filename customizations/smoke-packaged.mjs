@@ -104,13 +104,15 @@ try {
   await page.goto(`${url}/#/chat/${sessionId}`);
   await page.getByRole('button', { name: 'Unpin protected message' }).first().waitFor({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Open browser in separate window' }).click();
-  await page.getByRole('button', { name: 'Return browser to embedded preview' }).waitFor();
+  await page.getByRole('button', { name: 'Hide separate browser window' }).waitFor();
+  await page.locator('#browser-content .vb-frame').waitFor();
   const browserState = () => fetch(`${url}/api/visual-browser/state?sessionId=${sessionId}`).then(response => response.json()).then(value => value.state);
   const detached = await browserState();
   assert.equal(detached.mode, 'external');
   await chat(`SCRIPT:call ${click} {"ref":"e1"}`);
+  await page.locator('#browser-content .vb-cursor').waitFor();
   assert.ok(worker.requests.some(request => /Clicked/.test(request.raw) && JSON.parse(request.raw).messages.some(message => message.role === 'tool' && JSON.stringify(message.content).includes('Clicked'))));
-  await page.getByRole('button', { name: 'Return browser to embedded preview' }).click();
+  await page.getByRole('button', { name: 'Hide separate browser window' }).click();
   await page.getByRole('button', { name: 'Open browser in separate window' }).waitFor();
   const embedded = await browserState();
   assert.equal(embedded.mode, 'embedded');

@@ -91,7 +91,7 @@ test('Windows browser keeps the same page through repeated window mode changes',
   const workspacePath = mkdtempSync(join(tmpdir(), 'strata-vb-detach-'));
   const page = join(workspacePath, 'index.html');
   writeFileSync(page, `<title>Window test</title><button onclick="this.textContent = 'Still here'">Change text</button><input aria-label="Note">`);
-  const manager = createVisualBrowserManager({ detachable: true, animationDelayMs: 0, profileRoot: workspacePath });
+  const manager = createVisualBrowserManager({ detachable: true, animationDelayMs: 0, screencastIdleMs: 300, profileRoot: workspacePath });
   try {
     const original = await manager.open('detach-test', { url: pathToFileURL(page).href, workspacePath });
     assert.match(original.text, /@e1 button "Change text"/);
@@ -109,6 +109,14 @@ test('Windows browser keeps the same page through repeated window mode changes',
     assert.equal((await manager.setMode('detach-test', 'external')).mode, 'external');
     const clicked = await executeVisualBrowserTool(manager, { sessionId: 'detach-test', name: 'browser_click', args: { ref: 'e1' } });
     assert.match(clicked.text, /Still here/);
+    const popped = manager.getState('detach-test');
+    assert.ok(popped.cursor.visible && popped.cursor.clickSeq > 0, 'the preview keeps the virtual cursor while popped out');
+    // Past the idle cutoff, a change made directly in the window still reaches the preview.
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const before = manager.getState('detach-test').frame;
+    await firstTab.evaluate(() => { document.body.style.background = 'rgb(200, 30, 30)'; });
+    for (let i = 0; i < 60 && manager.getState('detach-test').frame === before; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.notEqual(manager.getState('detach-test').frame, before, 'the preview stays live while popped out');
     await executeVisualBrowserTool(manager, { sessionId: 'detach-test', name: 'browser_type', args: { ref: 'e2', text: 'kept typing' } });
     for (const mode of ['embedded', 'external', 'embedded']) {
       const view = await manager.setMode('detach-test', mode);
