@@ -37,6 +37,7 @@ import { requirementOf, StepEvidence } from './plan-brief.mjs';
 import { cutNotice, cutNudge } from './reply-cut.mjs';
 import { MarkerStore, MAX_TOOL_FIXES, FIXING_STATUS, correctionText, endNote } from './tool-fix.mjs';
 import { watchForWake } from './wake-watch.mjs';
+import { findProtectablePrompt, findProtectableReply, hasProtectedMessages, isProtectedRequest, protectedPromptPrefix, protectionAvailable, setMessageProtection } from './context-protection.mjs';
 
 /**
  * Which provider a turn talks to. A route the app can forward (a local model, or an OpenAI-style server on this computer or network) goes
@@ -174,6 +175,11 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     if (updatePaused) throw new AgentUnavailable('Agent work is paused for a Strata update. If no update is running, choose Resume agents in the chat toolbar, or restart Strata.', 'update-paused');
   }
   const sessionsFile = join(root, 'sessions.json');
+  const protectionIndex = join(root, 'context-protection.json');
+  const chatHasProtection = chatId => {
+    const sessionId = sessionMap[chatId]?.sessionId;
+    return !!sessionId && hasProtectedMessages(protectionIndex, sessionId);
+  };
   mkdirSync(root, { recursive: true });
   /** Which chat's file tools wrote which file, for chats that share a folder (#5008). */
   const folderClaims = new FolderClaims();
@@ -251,6 +257,7 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
   // Keep its durable history and seed the next request from the visible chat.
   function retireSession(c, sessionId) {
     if (sessionMap[c.id]?.sessionId !== sessionId) return;
+    if (chatHasProtection(c.id)) return;
     delete sessionMap[c.id];
     c.route = null;
     try { persist(); } catch (e) { log(`agent · could not save the retired session mapping: ${e.message}`); }
@@ -336,6 +343,37 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
   function harnessInfo() { return resolveHarness({ env, componentsDir, bundledDir }); }
   /** Where the agent component is (the browser tool server lives inside it), or null. */
   const harnessDir = () => { const h = harnessInfo(); return h.ok ? h.dir : null; };
+  const canProtectContext = () => protectionAvailable(harnessDir());
+
+  function contextProtection(chatId, requestIds) {
+    const sessionId = sessionMap[chatId]?.sessionId;
+    return { available: canProtectContext(), protectedIds: sessionId ? requestIds.filter(id => isProtectedRequest(protectionIndex, sessionId, id)) : [] };
+  }
+
+  async function changeContextProtection(chatId, requestId, protect) {
+    const sessionId = sessionMap[chatId]?.sessionId;
+    if (!sessionId || !canProtectContext()) throw new Error('This chat does not have a compatible Harness session.');
+    if (chats.get(chatId)?.turn || chats.get(chatId)?.starting || chats.get(chatId)?.holding) throw new Error('Wait for the current reply or compaction to finish before changing protection.');
+    let selection = false;
+    if (protect) {
+      const choice = chats.get(chatId)?.wakeOptions?.choice ?? null;
+      const runtime = rt?.hp.running ? rt : (await ensureRuntime(choice)).rt;
+      const records = await new Promise((resolve, reject) => {
+        const cleanup = () => { clearTimeout(timer); stream.close(); };
+        const timer = setTimeout(() => { cleanup(); reject(new Error('Could not read Harness message history.')); }, 15_000);
+        const stream = runtime.gw.openStream('session/follow', { request: { address: { kind: 'session', sessionId }, maxMessages: 200 } }, {
+          onItem(item) { if (item.type === 'snapshot') { resolve(item.records ?? []); cleanup(); } },
+          onError(error) { reject(error); cleanup(); },
+          onEnd() { clearTimeout(timer); reject(new Error('Harness history stream closed.')); },
+        });
+      });
+      selection = requestId.endsWith(':assistant') ? findProtectableReply(records, requestId.slice(0, -':assistant'.length)) : !!findProtectablePrompt(records, requestId);
+      if (!selection) throw new Error('The complete original message is no longer available in the active context.');
+      if (sessionMap[chatId]?.sessionId !== sessionId || chats.get(chatId)?.turn || chats.get(chatId)?.starting || chats.get(chatId)?.holding) throw new Error('The chat changed while reading history. Try again when it is idle.');
+    }
+    setMessageProtection(protectionIndex, sessionId, requestId, selection);
+    return contextProtection(chatId, [requestId]);
+  }
 
   /** The capability state the app shows. Never carries a token or a key. */
   function status() {
@@ -368,7 +406,10 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     writeFileSync(patchFile, profile.patch);
     const workdir = join(root, 'run');
     const hp = new HarnessProcess({
-      harness: h, home, patchFile, cwd: workdir, env: { ...profile.env, STRATA_UPDATE_PAUSE_FILE: pauseMarker }, nodePath, logFile: join(root, 'harness.log'), pidFile: join(root, 'harness.pid'),
+      harness: h, home, patchFile, cwd: workdir, env: { ...profile.env, STRATA_UPDATE_PAUSE_FILE: pauseMarker, ...(protectionAvailable(h.dir) ? {
+        STRATA_CONTEXT_PROTECTION_MODULE: new URL('./context-protection.mjs', import.meta.url).href,
+        STRATA_CONTEXT_PROTECTION_INDEX: protectionIndex,
+      } : {}) }, nodePath, logFile: join(root, 'harness.log'), pidFile: join(root, 'harness.pid'),
       onExit: exit => {
         log(`agent · the Harness process exited (code ${exit.code})`);
         if (rt?.hp === hp) { lastError = 'The agent process stopped.'; rt = null; }
@@ -468,6 +509,9 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
 
   async function sessionFor(c, cwd, runtime, { vision, onWait = () => {}, signal } = {}) {
     let known = sessionMap[c.id];
+    if (known && chatHasProtection(c.id) && ((cwd && known.cwd && resolve(known.cwd) !== resolve(cwd)) || (known.vision === false && vision === true))) {
+      throw new AgentUnavailable('Changing folders or picture support would replace the protected context. Unpin the messages first.', 'protected-context-session-change');
+    }
     // The chat's folder changed: the agent's working folder and sandbox are fixed when its session starts, so the chat gets a new session
     // in the new folder (the earlier conversation is carried into its first message, as for any fresh session).
     if (known && cwd && known.cwd && resolve(known.cwd) !== resolve(cwd)) { delete sessionMap[c.id]; persist(); known = null; }
@@ -579,7 +623,12 @@ export function createAgentBridge({ dataDir, componentsDir = null, bundledDir = 
     c.wake = watch;
   }
 
-  async function runTurnInner(c, { chatId, message, workspacePath, choice = null, mode = null, history = [], onFrame, requestId = `req-${randomUUID()}`, signal, goal = null, thinking = null, thinkingBudget = 0, images = [], planTask = null, planRun = null, researchTopic = null, adopt = null }) {
+  async function runTurnInner(c, { chatId, message, workspacePath, choice = null, mode = null, history = [], onFrame, requestId = `req-${randomUUID()}`, protectContext = false, signal, goal = null, thinking = null, thinkingBudget = 0, images = [], planTask = null, planRun = null, researchTopic = null, adopt = null }) {
+    if (protectContext) {
+      if (!canProtectContext()) throw new AgentUnavailable('The context protection patch is unavailable.', 'context-protection-unavailable');
+      requestId = `${protectedPromptPrefix}${requestId}`;
+      history = [];
+    }
     // FIX-APP A6: every page that follows this turn is a subscriber: the one that started it and each one that takes it over (a second window on the same chat, a page that reloaded).
     // They all get every frame from the moment they joined; a page that leaves (its connection closed) drops out alone. Before, a page that took the turn over replaced the one
     // that had it, so the other window got nothing but the heartbeat until the turn ended (soak 11-18: the "stuck chats" whose frames had gone to the driver's page check).
@@ -931,7 +980,15 @@ ${note.text}`, key: note.key, values: note.values, noteReason: 'cut' });
         // The turn is ours from the user message that carries our request id. Until then an older,
         // detached turn on the same session may still be finishing; its events are not ours.
         if (!turn.live) {
-          if (e.type === 'user/message' && e.data?.source?.rpcId === requestId) { turn.live = true; turn.lastActivity = turn.heard = Date.now(); }
+          if (e.type === 'user/message' && e.data?.source?.rpcId === requestId) {
+            if (protectContext) {
+              try { setMessageProtection(protectionIndex, sessionId, requestId, true); }
+              catch (error) { log(`agent · could not index the protected message: ${error.message}`); }
+            }
+            turn.live = true;
+            turn.lastActivity = turn.heard = Date.now();
+            if (protectContext) emit({ type: 'prompt-admitted', requestId });
+          }
           return;
         }
       } else if (!turn.live) return;
@@ -1726,6 +1783,7 @@ ${note.text}
   /** Forget the chat's agent session (not its plan): the next turn starts a fresh one in the same folder. */
   function resetSession(chatId) {
     if (chats.get(chatId)?.turn || chats.get(chatId)?.starting) throw new AgentUnavailable('This chat is still working.', 'turn-active');
+    if (chatHasProtection(chatId)) throw new AgentUnavailable('Unpin protected messages before resetting the Harness session.', 'protected-context-session-change');
     const c = chats.get(chatId); c?.wake?.close(); if (c) c.wake = null;
     delete sessionMap[chatId]; persist();
   }
@@ -2304,7 +2362,7 @@ ${note.text}
       ?? null;
   }
 
-  return { prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
+  return { canProtectContext, contextProtection, changeContextProtection, chatHasProtection, prepareForUpdate, resumeAfterUpdate, compactCommand, messageHelper, stopHelper, helperState, answerQuestion, goalState, goalControl, harnessDir, status, turnOf, runningTurns, wokenTurns, attach, runTurn, goalCommand, planCommand, researchCommand, llmTarget, noteToolMarker, setPlanBriefing, resetSession, reopenPlan, skipStep, planGoal, planControl, planState, steerMessage, queueMessage, cancelQueued, takeQueue, forget, approve, setMode, stop, pendingFor, pendingAll, close, sessionOf: chatId => sessionMap[chatId]?.sessionId ?? null, workingFolder: chatId => sessionMap[chatId]?.cwd ?? null, isRunning: chatId => !!chats.get(chatId)?.turn, _debug: () => ({ rt, sessionMap, chats }) };
 }
 
 /** A goal that stopped by itself, in words. */

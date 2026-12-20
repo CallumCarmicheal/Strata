@@ -791,9 +791,9 @@ async function runAgentTurn({ res, controller, chatId, body, message, workspaceI
   try {
     // "/goal ..." is the Harness's goal command (set, show, pause, resume, clear); everything else is a message.
     const attached = chatAttachments.take(chatId);
-    if (attached.length && !/^\//.test(message.trim())) message = withAttachments(message, attached);
+    if (attached.length && !body.protectContext && !/^\//.test(message.trim())) message = withAttachments(message, attached);
     // Cache-safe cross-session recall: attach standing conventions & relevant memories to Turn 1's user message, never mutating the root system prompt.
-    if (process.env.STRATA_AGENT_MEMORY !== '0' && !/^\//.test(message.trim()) && !message.startsWith('SCRIPT:') && !agent.sessionOf(chatId)) {
+    if (!body.protectContext && process.env.STRATA_AGENT_MEMORY !== '0' && !/^\//.test(message.trim()) && !message.startsWith('SCRIPT:') && !agent.sessionOf(chatId)) {
       try {
         const recalled = cognitiveMemoryStore.recallForFirstTurn({ message: rawUserMessage, workspacePath: cwd });
         if (recalled.block) {
@@ -807,7 +807,7 @@ async function runAgentTurn({ res, controller, chatId, body, message, workspaceI
     const researchLine = /^\/research(?:\s+([\s\S]*))?$/i.exec(message.trim());
     // "/compact" summarises the older messages of this chat now (it used to go to the model as text, which answered it as a question).
     const compactLine = /^\/compact\s*$/i.test(message.trim());
-    const turnOptions = { chatId, message, workspacePath: cwd, choice, images, mode: typeof body.mode === 'string' ? body.mode : null, thinking: typeof body.thinking === 'string' ? body.thinking : null, thinkingBudget: Number.isFinite(body.thinkingBudget) ? body.thinkingBudget : 0, history: Array.isArray(body.history) ? body.history : [], onFrame: write, signal: controller.signal };
+    const turnOptions = { chatId, message, workspacePath: cwd, choice, images, protectContext: body.protectContext === true, mode: typeof body.mode === 'string' ? body.mode : null, thinking: typeof body.thinking === 'string' ? body.thinking : null, thinkingBudget: Number.isFinite(body.thinkingBudget) ? body.thinkingBudget : 0, history: Array.isArray(body.history) ? body.history : [], onFrame: write, signal: controller.signal };
     const result = typeof body.planId === 'string' && body.message === '/plan start' ? await agent.planGoal({ ...turnOptions, planId: body.planId })
       : compactLine ? await agent.compactCommand(turnOptions)
       : researchLine ? await agent.researchCommand({ ...turnOptions, line: researchLine[1] ?? '' })
@@ -2445,6 +2445,18 @@ async function api(req, res, path, method, url) {
     catch (e) { return error(res, 500, e.message); }
   }
   // A follow-up for the live parent on the same Harness session.
+  if (path === '/api/chat/context-protection' && method === 'POST') {
+    const body = await readBody(req);
+    const chatId = typeof body.sessionId === 'string' ? body.sessionId : '';
+    const validId = id => typeof id === 'string' && /^[a-z0-9-]{1,100}(?::assistant)?$/i.test(id);
+    if (typeof body.protected === 'boolean') {
+      if (!chatId || !validId(body.requestId)) return error(res, 400, 'Invalid message protection request.');
+      try { return json(res, 200, await agent.changeContextProtection(chatId, body.requestId, body.protected)); }
+      catch (e) { return error(res, 409, e.message); }
+    }
+    const ids = Array.isArray(body.requestIds) ? body.requestIds.slice(0, 5000).filter(validId) : [];
+    return json(res, 200, agent.contextProtection(chatId, ids));
+  }
   if (path === '/api/chat/steer' && method === 'POST') {
     const { sessionId, message } = await readBody(req);
     if (!validChatId(sessionId)) return error(res, 400, 'That is not a chat id.');
@@ -2670,8 +2682,17 @@ async function api(req, res, path, method, url) {
     if(images.length&&body.remoteModel){const own=modelProviders.withSecrets().find(c=>c.id===body.remoteModel.connectionId);const row=own?.models.find(m=>m.id===body.remoteModel.modelId);const refused=await pictureRefusal(own,row);if(refused)return error(res,409,refused);}
     else if(images.length){let selected;try{selected=native.resolveInstance(body.nativeModelId??native.state().defaultId);}catch(e){return error(res,409,e.message);}if(!selected.vision)return error(res,409,selected.visionReady===false?'Picture reading for this version comes later.':'This model was started without picture reading. Open Models, turn on Read pictures and load it again, or choose a model that reads pictures.');}
     // The goal bar's Resume has no words of its own: it is the same turn as "/goal resume".
-    const message = body.goalAction === 'resume' ? '/goal resume' : String(body.message ?? '').trim();
-    if (!message) return error(res, 400, 'message is required');
+    body.protectContext = body.protectContext === true;
+    const rawMessage = String(body.message ?? '');
+    const message = body.goalAction === 'resume' ? '/goal resume' : body.protectContext ? rawMessage : rawMessage.trim();
+    if (!message.trim()) return error(res, 400, 'message is required');
+    const hasProtection = typeof body.sessionId === 'string' && agent.chatHasProtection(body.sessionId);
+    if ((body.protectContext || hasProtection) && (!agent.canProtectContext() || process.env.STRATA_AGENT === 'off' || body.mode === 'chat'
+        || body.agent === false || body.tools === false || !body.sessionId || !(body.remoteModel || native.hasLive())
+        || agentWindowNoteFor(body) || (body.protectContext && (images.length || chatAttachments.list(body.sessionId).length
+        || /^\s*\/(?:compact|goal|plan|research)(?:\s|$)/i.test(message))))) {
+      return error(res, 409, 'Protected messages require a compatible Harness, an active model, and a plain text chat prompt.');
+    }
     /* Which workspace the caller is in, so a skill narrowed to one project
        does not fire in another. */
     const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : null;
@@ -2714,6 +2735,10 @@ async function api(req, res, path, method, url) {
           activeVisualTurns.delete(chatId);
         }
         res.end();
+        return undefined;
+      }
+      if (body.protectContext || hasProtection) {
+        res.end(`${JSON.stringify({ type: 'error', message: 'The compatible Harness is unavailable. The protected conversation was not sent.' })}\n`);
         return undefined;
       }
       let priorArtifactHtml = null;
