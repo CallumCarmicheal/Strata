@@ -528,7 +528,11 @@ export function buildProfile({ local = [], connections = [], gate = true, tools 
     // Its web question names the search service the person chose (a keyed one only when its key is saved), and the person's switch skips the question.
     ...(gate ? [{ insert: [{ id: 'strata-gate', name: GATE_PLUGIN, config: { web: { provider: SEARCH_NAMES[keyed ?? 'builtin'], skipAsk: tools.webWithoutAsking === true }, blocked: tools.blockedFolders ?? [] } }] }] : []),
     // Compaction decides from what the model server measured, and its summary requests always fit the window (plugins/strata-context.mjs).
-    { insert: [{ id: 'strata-context', name: CONTEXT_PLUGIN, config: contextOptimizer?.enabled ? { contextOptimizer } : {} }] },
+    { insert: [{ id: 'strata-context', name: CONTEXT_PLUGIN, config: {
+      ...(contextOptimizer?.enabled ? { contextOptimizer } : {}),
+      // The Harness gets a filtered environment, so the switch travels in the plugin's own settings.
+      ...(process.env.STRATA_COMPACTION_REASONING === 'on' ? { compactionReasoning: true } : {}),
+    } }] },
     ...(workingMemory ? [{ insert: [
       { id: 'strata-working-memory', name: WORKING_MEMORY_PLUGIN, config: {} },
       { id: 'strata-edit-recovery', name: EDIT_RECOVERY_PLUGIN, config: {} },
