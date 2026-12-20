@@ -36,6 +36,8 @@ export interface BrowserStep {
 export interface BrowserViewState {
   sessionId: string;
   active: boolean;
+  detachable: boolean;
+  mode: 'embedded' | 'external';
   status: 'browsing' | 'inspecting' | 'updating' | 'idle';
   url: string;
   displayUrl: string;
@@ -73,6 +75,8 @@ export function applyBrowserViewEvent(raw: unknown): void {
   const next: BrowserViewState = {
     sessionId: sid,
     active,
+    detachable: incoming.detachable ?? prev?.detachable ?? false,
+    mode: incoming.mode ?? prev?.mode ?? 'embedded',
     status: incoming.status ?? prev?.status ?? 'browsing',
     url: typeof incoming.url === 'string' ? incoming.url : (prev?.url ?? ''),
     displayUrl: typeof incoming.displayUrl === 'string' ? incoming.displayUrl : (prev?.displayUrl ?? ''),
@@ -112,6 +116,11 @@ export function useBrowserView(sessionId: string | undefined): BrowserViewState 
 
 export async function setBrowserViewport(sessionId: string, preset: 'desktop' | 'tablet' | 'mobile'): Promise<void> {
   const res = await api.post<{ state: BrowserViewState | null }>('/api/visual-browser/viewport', { sessionId, preset });
+  if (res?.state) applyBrowserViewEvent(res.state);
+}
+
+export async function setBrowserMode(sessionId: string, mode: BrowserViewState['mode']): Promise<void> {
+  const res = await api.post<{ state: BrowserViewState }>('/api/visual-browser/mode', { sessionId, mode });
   if (res?.state) applyBrowserViewEvent(res.state);
 }
 

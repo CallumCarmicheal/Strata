@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { tr } from '../lib/i18n';
 import type { PreviewArtifact } from '../lib/artifacts';
-import { setBrowserViewport, type BrowserViewState } from '../lib/browser-view';
+import { setBrowserMode, setBrowserViewport, type BrowserViewState } from '../lib/browser-view';
 import { Dialog, Icon, IconBtn } from './ui';
 
 function formatAddress(view: BrowserViewState): { icon: 'search' | 'file' | 'shield'; text: string } {
@@ -37,6 +37,9 @@ export function LiveBrowserPanel({
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [stepsOpen, setStepsOpen] = useState(false);
   const [switchingVp, setSwitchingVp] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+  const [modeError, setModeError] = useState('');
+  const external = view.mode === 'external';
 
   useEffect(() => {
     const el = stageRef.current;
@@ -47,7 +50,7 @@ export function LiveBrowserPanel({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [inline, view.sessionId]);
+  }, [external, inline, view.sessionId]);
 
   const geometry = useMemo(() => {
     const vw = Math.max(1, view.viewport.width || 1280);
@@ -179,19 +182,31 @@ export function LiveBrowserPanel({
     });
   };
 
+  const switchMode = async () => {
+    setSwitchingMode(true);
+    setModeError('');
+    try {
+      await setBrowserMode(view.sessionId, external ? 'embedded' : 'external');
+    } catch (error) {
+      setModeError(error instanceof Error ? error.message : tr('Could not change browser mode.'));
+    } finally {
+      setSwitchingMode(false);
+    }
+  };
+
   const body = (
     <div id="browser-content" className="vb-panel">
       <div className="vb-chrome">
         <span className="vb-status" data-tone={view.status}>
           <i className="vb-status__dot" aria-hidden="true"/>
-          <span>{statusText}</span>
+          <span>{external ? tr('Separate window') : view.detachable ? tr('Embedded preview') : statusText}</span>
         </span>
         <div className="vb-address" title={view.displayUrl || view.url}>
           <Icon name={addr.icon} size={13}/>
           <span>{addr.text}</span>
         </div>
         <div className="vb-controls">
-          <div className="vb-vp-seg" role="group" aria-label={tr('Browser')}>
+          {!external ? <div className="vb-vp-seg" role="group" aria-label={tr('Browser')}>
             <button
               type="button"
               className="vb-vp-btn"
@@ -212,18 +227,25 @@ export function LiveBrowserPanel({
             >
               {tr('Mobile')}
             </button>
-          </div>
+          </div> : null}
           {view.isLocalStage && view.stageHtml ? (
             <button type="button" className="vb-open-code" onClick={openInCodePreview} title={tr('Open in Preview')}>
               <Icon name="file" size={13}/>
               <span>{tr('Open in Preview')}</span>
             </button>
           ) : null}
-          {!inline ? <IconBtn name="x" size={16} title={tr('Close browser')} onClick={onClose}/> : null}
+          {view.detachable ? <button type="button" className="st-btn st-btn--icon"
+            title={tr(external ? 'Return browser to embedded preview' : 'Open browser in separate window')}
+            aria-label={tr(external ? 'Return browser to embedded preview' : 'Open browser in separate window')}
+            disabled={switchingMode} onClick={() => void switchMode()}>
+            <Icon name={external ? 'panel' : 'expand'} size={16}/>
+          </button> : null}
+          {view.detachable || !inline ? <IconBtn name="x" size={16} title={tr('Close browser')} onClick={onClose}/> : null}
         </div>
       </div>
 
-      <div className="vb-stage" ref={stageRef}>
+      {modeError ? <p className="xs inline-error" role="alert">{modeError}</p> : null}
+      {!external ? <div className="vb-stage" ref={stageRef}>
         <div
           className="vb-viewport"
           data-mobile={view.viewport.preset === 'mobile' || undefined}
@@ -278,7 +300,7 @@ export function LiveBrowserPanel({
             </div>
           ) : null}
         </div>
-      </div>
+      </div> : null}
 
       {latestStep ? (
         <div className="vb-footer">
