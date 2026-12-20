@@ -1,8 +1,12 @@
 /** Where a chat was compacted and what the model was given instead, read from the Harness's own session log (no running Harness needed). */
-import { createReadStream, existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { createZstdDecompress } from 'node:zlib';
+import { promisify } from 'node:util';
+import { zstdDecompress } from 'node:zlib';
+
+const unzstd = promisify(zstdDecompress);
+const ZSTD_MAGIC = 0xFD2FB528;
 
 const LOG_NAME = 'session.v4.jsonl.zstd';
 
@@ -27,22 +31,47 @@ export function keptEvent(event) {
   return null;
 }
 
+/**
+ * Where each complete frame of the log is. The Harness appends one Zstandard frame per batch, and some Node 24 releases decode only the first
+ * frame of such a file, so each frame is decoded on its own. An unfinished last frame (the Harness writing right now) is left out.
+ */
+export function zstdFrames(buffer) {
+  const frames = [];
+  let offset = 0;
+  while (buffer.length - offset >= 6 && buffer.readUInt32LE(offset) === ZSTD_MAGIC) {
+    const start = offset;
+    const descriptor = buffer.readUInt8(offset + 4);
+    const sizeFlag = descriptor >>> 6, single = (descriptor & 0x20) !== 0, dictionary = descriptor & 0x03;
+    offset += 5 + (single ? 0 : 1) + (dictionary === 3 ? 4 : dictionary) + (sizeFlag === 0 ? (single ? 1 : 0) : 1 << sizeFlag);
+    for (;;) {
+      if (buffer.length - offset < 3) return frames;
+      const header = buffer.readUIntLE(offset, 3);
+      const type = (header >>> 1) & 0x03;
+      if (type === 0x03) return frames;
+      offset += 3 + (type === 0x01 ? 1 : header >>> 3);
+      if (offset > buffer.length) return frames;
+      if (header & 1) break;
+    }
+    if (descriptor & 0x04) offset += 4;
+    if (offset > buffer.length) return frames;
+    frames.push(buffer.subarray(start, offset));
+  }
+  return frames;
+}
+
 async function readEvents(file) {
   const events = [];
-  const source = createReadStream(file);
-  const plain = createZstdDecompress();
-  source.on('error', error => plain.destroy(error));
-  try {
-    for await (const line of createInterface({ input: source.pipe(plain), crlfDelay: Infinity })) {
+  for (const frame of zstdFrames(await readFile(file))) {
+    let text;
+    try { text = (await unzstd(frame)).toString('utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
       let event;
       try { event = JSON.parse(line); } catch { continue; }
       const kept = keptEvent(event);
       if (kept) events.push(kept);
     }
-  } catch (error) {
-    // The Harness may be appending right now: everything before the unfinished end is valid.
-    if (!events.length) throw error;
-  } finally { source.destroy(); plain.destroy(); }
+  }
   return events;
 }
 
