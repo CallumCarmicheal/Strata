@@ -368,12 +368,13 @@ test('Markdown file/path split coloring, nested step lists, hidden FolderChip af
   assert.match(usageSrc, /What do we start with\?/);
   assert.doesNotMatch(usageSrc, /first-chat-start|Hello, I\\u2019m Strata\.|Hide activity/);
 
-  // Composer order: + -> thinking effort -> mode -> spacer -> DictationControl, and conditional icon-only Send
+  // Composer order: + -> thinking effort -> mode -> protection -> spacer -> DictationControl, and conditional icon-only Send
   const addIdx = controlsSrc.indexOf('className="composer-add"');
   const effortIdx = controlsSrc.indexOf('className="composer-choice composer-effort"');
   const modeIdx = controlsSrc.indexOf('className="composer-choice composer-mode"');
+  const protectionIdx = controlsSrc.indexOf('{protectionControls}');
   const micIdx = controlsSrc.indexOf('<DictationControl');
-  assert.ok(addIdx > 0 && effortIdx > addIdx && modeIdx > effortIdx && micIdx > modeIdx, 'composer controls follow + -> thinking -> mode -> mic');
+  assert.ok(addIdx > 0 && effortIdx > addIdx && modeIdx > effortIdx && protectionIdx > modeIdx && micIdx > protectionIdx, 'composer controls follow + -> thinking -> mode -> protection -> mic');
   assert.match(chatSrc, /className="composer-send"/);
   assert.match(chatSrc, /className="composer-stop"/);
 

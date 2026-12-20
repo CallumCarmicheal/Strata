@@ -1,6 +1,6 @@
 import { tr } from '../lib/i18n';
 import { modelFamilyIcon } from '../lib/model-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FloatingMenu } from './FloatingMenu';
 import { DictationControl } from './DictationControl';
 import { ModeDuotoneIcon } from './ModeDuotoneIcon';
@@ -46,7 +46,7 @@ const photoErrors = new Set([
     'Could not store this picture. Check browser storage.',
     'This picture could not be saved.',
 ]);
-export function ComposerControls({ session, onPreview, onAttach, onAttachFile, onError, onSlash, streaming, draft, onDraft }: {
+export function ComposerControls({ session, onPreview, onAttach, onAttachFile, onError, onSlash, streaming, draft, onDraft, protectionControls }: {
     draft: string;
     onDraft: (text: string) => void;
     session: Session | null;
@@ -56,6 +56,7 @@ export function ComposerControls({ session, onPreview, onAttach, onAttachFile, o
     onAttachFile?: (file: { name: string; kind: 'pdf' }) => void;
     onError: (error: string) => void;
     onSlash: () => void;
+    protectionControls?: ReactNode;
 }) {
     const remoteModel = useStore(s => s.remoteModel);
     const defaultMode = useStore(s => s.chatDefaults.mode);
@@ -224,6 +225,7 @@ export function ComposerControls({ session, onPreview, onAttach, onAttachFile, o
     <button ref={trigger} className="composer-add" aria-label={tr("Add or open")} title={tr("Add or open")} disabled={reading || streaming} aria-haspopup="menu" aria-expanded={menu} onClick={() => { setPreferences(null); setMenu(v => !v); }}><Icon name="plus" size={20}/></button>
     {<button ref={thinkingTrigger} className="composer-choice composer-effort" disabled={apiOnlyDefault} title={tr(apiOnlyDefault ? "Reasoning uses the API provider’s defaults." : undefined)} aria-label={tr("Reasoning effort: {0}", [apiOnlyDefault ? tr('Provider default') : effort])} aria-haspopup="menu" aria-expanded={preferences === 'thinking'} onClick={() => { setMenu(false); setPreferences(v => v === 'thinking' ? null : 'thinking'); }}><Icon name="thinking" size={15}/><span>{tr(apiOnlyDefault ? 'Default' : effort)}</span><Icon name="chevron" size={12}/></button>}
     <button ref={modeTrigger} className="composer-choice composer-mode" aria-label={tr("Mode: {0}", [tr(mode.label)])} aria-haspopup="menu" aria-expanded={preferences === 'mode'} onClick={() => { setMenu(false); setPreferences(v => v === 'mode' ? null : 'mode'); }}><ModeDuotoneIcon mode={mode.value} size={15}/><span>{tr(mode.label)}</span><Icon name="chevron" size={12}/></button>
+    {protectionControls}
     <span className="spacer"/>
     {tr(!remoteModel && nativeModel?.metrics?.mcp?.servers?.length ? <button className="composer-choice" aria-label={tr("Use connected MCP tools")} aria-pressed={session?.preferences?.useTools === true} onClick={() => session?.preferences?.useTools ? setChatPreferences(session.id, { useTools: false }) : setToolsOpen(true)}><Icon name="skills" size={16}/>{tr("Tools")}{tr(session?.preferences?.useTools ? ' on' : '')}</button> : null)}
     <DictationControl draft={draft} onDraft={onDraft} sessionId={session?.id} disabled={streaming}/>
