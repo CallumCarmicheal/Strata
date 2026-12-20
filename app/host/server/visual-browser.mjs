@@ -343,10 +343,11 @@ export function createVisualBrowserManager({
   maxSessions = MAX_SESSIONS,
   screencastIdleMs = SCREENCAST_IDLE_MS,
   sweepOnInit = true,
-  detachable = process.platform === 'win32' && process.env.STRATA_DETACHABLE_BROWSER === '1',
+  detachable = process.platform === 'win32' && (process.env.STRATA_DETACHABLE_BROWSER === '1' || existsSync(join(import.meta.dirname, '..', '.strata-detachable-browser'))),
+  profileRoot = tmpdir(),
 } = {}) {
   if (sweepOnInit) {
-    try { sweepTempDirs(); } catch { /* best effort */ }
+    try { sweepTempDirs({ baseDir: profileRoot }); } catch { /* best effort */ }
   }
   /** @type {Map<string, any>} */
   const sessions = new Map();
@@ -425,7 +426,7 @@ export function createVisualBrowserManager({
     if (!found.found || !found.path) {
       throw new Error('No Chrome, Microsoft Edge, or Chromium browser was found on this computer.');
     }
-    const profileDir = mkdtempSync(join(tmpdir(), 'strata-vbrowser-'));
+    const profileDir = mkdtempSync(join(profileRoot, 'strata-vbrowser-'));
     sess.profileDir = profileDir;
     const args = [
       detachable ? '--start-minimized' : '--headless=new',

@@ -1,0 +1,112 @@
+--- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
+@@ -5,6 +5,11 @@
+ import { randomUUID } from "node:crypto";
+ import { isDeepStrictEqual } from "node:util";
+ import { SessionSeq } from "@deepseek-ai/dsh-session";
++/* strata-context-protection-v1 */
++const strataProtectionModule = process.env.STRATA_CONTEXT_PROTECTION_MODULE;
++const protectedSurfaceSequences = strataProtectionModule
++    ? (await import(strataProtectionModule)).protectedSurfaceSequences
++    : () => new Set();
+ //#region lib/types/config.js
+ /**
+ * Load-time validation and routed-model policy resolution for compaction-basic.
+@@ -407,6 +412,44 @@
+ * @param retainTokens - minimum recent tail budget retained verbatim.
+ * @returns the inclusive positional seq range to compact, or `null`.
+ */
++function selectProtectedRange(session, pricedNodes, firstIdx, keepFromIdx, protectedSeqs) {
++    let best = null;
++    let bestTokens = 256;
++    let start = -1;
++    let tokens = 0;
++    for (let index = firstIdx; index < keepFromIdx; index += 1) {
++        const { seq, tokens: price } = pricedNodes[index];
++        if (protectedSeqs.has(seq)) {
++            start = -1;
++            tokens = 0;
++            continue;
++        }
++        if (start < 0) {
++            if (!toolPairingBalancedBefore(session, seq)) continue;
++            start = index;
++        }
++        tokens += price;
++        if (tokens > bestTokens && toolPairingBalancedAfter(session, seq)) {
++            best = { start: pricedNodes[start].seq, end: seq };
++            bestTokens = tokens;
++        }
++    }
++    return best;
++}
++function requireProtectedContextRoom(session, measurement, limit) {
++    const protectedSeqs = protectedSurfaceSequences(session);
++    if (protectedSeqs.size === 0) return;
++    let conversationTokens = 0;
++    let protectedTokens = 0;
++    for (const node of measurement.nodes) {
++        conversationTokens += node.tokens;
++        if (protectedSeqs.has(node.seq)) protectedTokens += node.tokens;
++    }
++    const fixedTokens = Math.max(0, measurement.totalTokens - conversationTokens);
++    if (fixedTokens + protectedTokens >= limit) {
++        throw new Error("Protected messages use about " + protectedTokens + " tokens. Unpin messages or increase the model context to make room for instructions and the reply.");
++    }
++}
+ function selectCompactableRange(session, measurement, retainTokens) {
+ 	const pricedNodes = measurement.nodes;
+ 	if (pricedNodes.length === 0) return null;
+@@ -421,6 +464,8 @@
+ 		if (accumulated >= retainTokens) break;
+ 	}
+ 	if (keepFromIdx <= firstIdx) return null;
++	const protectedSeqs = protectedSurfaceSequences(session);
++	if (protectedSeqs.size) return selectProtectedRange(session, pricedNodes, firstIdx, keepFromIdx, protectedSeqs);
+ 	while (keepFromIdx > firstIdx) {
+ 		if (toolPairingBalancedBefore(session, surfaceNodes[keepFromIdx])) break;
+ 		keepFromIdx -= 1;
+@@ -554,6 +599,8 @@
+ 	if (startIdx === -1) throw new Error(`compactRegion: start seq ${start} not found in surface`);
+ 	if (endIdx === -1) throw new Error(`compactRegion: end seq ${end} not found in surface`);
+ 	if (startIdx > endIdx) throw new Error(`compactRegion: start seq ${start} (position ${startIdx}) is after end seq ${end} (position ${endIdx}) on the surface`);
++	const protectedSeqs = protectedSurfaceSequences(session);
++	if (nodes.slice(startIdx, endIdx + 1).some(seq => protectedSeqs.has(seq))) throw new SurfaceChangedError("Compaction cannot replace protected messages.");
+ 	if (!toolPairingBalancedBefore(session, nodes[startIdx])) throw new Error(`compactRegion: start seq ${start} is not a balanced boundary (would split a step's tool-call/result pair)`);
+ 	if (!toolPairingBalancedAfter(session, nodes[endIdx])) throw new Error(`compactRegion: end seq ${end} is not a balanced boundary (would split a step, or the step is still open)`);
+ 	return {
+@@ -939,6 +986,7 @@
+ 		if (info.context === void 0) throw new TargetPressureConfigError(targetKey, `compaction-basic: no context capacity for ${targetKey}; configure contextWindow on that adapter model`);
+ 		const spec = resolveCompactSpec(policy, info.context.contextWindow, reservedCompletionTokens(agent, info.defaultMaxTokens));
+ 		if (measurement.totalTokens < spec.thresholdTokens) return null;
++		requireProtectedContextRoom(agent.session, measurement, info.context.contextWindow - reservedCompletionTokens(agent, info.defaultMaxTokens));
+ 		if (prune !== void 0) {
+ 			prune.pruneSession(agent.session);
+ 			measurement = meter.measure(agent.session);
+--- a/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/lib/index.js
+@@ -2,6 +2,11 @@
+ import z from "@deepseek-ai/schemastery";
+ import { freezeMessage } from "@deepseek-ai/dsh-llm";
+ import { deepFreeze } from "@deepseek-ai/dsh-util-values";
++/* strata-context-protection-v1 */
++const strataProtectionModule = process.env.STRATA_CONTEXT_PROTECTION_MODULE;
++const protectedSurfaceSequences = strataProtectionModule
++    ? (await import(strataProtectionModule)).protectedSurfaceSequences
++    : () => new Set();
+ //#region lib/types/config.js
+ /** Configuration resolution for deterministic tool-result pruning. */
+ /** Fixed marker substituted for every removed middle span. */
+@@ -144,10 +149,12 @@
+ 				event
+ 			});
+ 		}
++		const protectedSeqs = protectedSurfaceSequences(session);
+ 		const pruned = [];
+ 		let charsRemoved = 0;
+ 		for (const { seq, event } of candidates) {
+ 			const original = session.deriveEventMessage(event);
++			if (protectedSeqs.has(seq)) continue;
+ 			const content = this.pruneContent(original.content);
+ 			if (content === null) continue;
+ 			const charsBefore = this.measureContent(original.content);

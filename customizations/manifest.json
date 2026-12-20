@@ -1,0 +1,25 @@
+{
+  "strataVersion": "0.2.35",
+  "harnessCommit": "571902028a75c64c1d767f4ae5fd099485f0ddf0",
+  "context": {
+    "patch": "patches/context-protection-v1.patch",
+    "files": [
+      {
+        "package": "@deepseek-ai/dsh-compaction-basic",
+        "version": "0.2.1-alpha.3",
+        "packageFile": "node_modules/@deepseek-ai/dsh-compaction-basic/package.json",
+        "path": "node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js",
+        "beforeSha256": "b7ac52f20a36430cf01a66b3a36f23a48ffdb22708d714dbe1fff541b5df4ec5",
+        "afterSha256": "f5e3a1a143e41e5ba22e4d005acefe3d0e4e31897ff7b6463eec89e5ae233e1d"
+      },
+      {
+        "package": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+        "version": "0.2.1-alpha.3",
+        "packageFile": "node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/package.json",
+        "path": "node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/lib/index.js",
+        "beforeSha256": "e86442e9a2403c392482b9035916e5610c251d62f3581892866404d69c064254",
+        "afterSha256": "aaeec35240da39a3a88c39d235a36ba3e5c93746437ed34b46d7a48a5fba4882"
+      }
+    ]
+  }
+}
