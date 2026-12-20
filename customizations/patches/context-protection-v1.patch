@@ -110,3 +110,60 @@
  			const content = this.pruneContent(original.content);
  			if (content === null) continue;
  			const charsBefore = this.measureContent(original.content);
+diff --git a/node_modules/@deepseek-ai/dsh-session/lib/index.js b/node_modules/@deepseek-ai/dsh-session/lib/index.js
+index 0166ca0..6d6c81f 100644
+--- a/node_modules/@deepseek-ai/dsh-session/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session/lib/index.js
+@@ -1,4 +1,22 @@
+ import { Service } from "@deepseek-ai/cordis";
++/* strata-context-protection-v1 */
++const strataProtectionModule = globalThis.process?.env?.STRATA_CONTEXT_PROTECTION_MODULE;
++const strataPinnedEventTest = strataProtectionModule
++	? (await import(strataProtectionModule)).pinnedEventTest
++	: () => null;
++/**
++* A pinned message a summary replaced is still sent, word for word, in front of that summary: the summary node's sources are walked
++* (through earlier summaries it absorbed) and every pinned original is collected in log order.
++*/
++function strataPinnedSources(log, event, pinned, out, seen) {
++	for (const seq of event.sourceEventSeqs ?? []) {
++		if (seen.has(seq)) continue;
++		seen.add(seq);
++		if (pinned(seq)) { out.push(seq); continue; }
++		const source = log[seq];
++		if (source && source.surfaceOp && source.surfaceOp !== "append") strataPinnedSources(log, source, pinned, out, seen);
++	}
++}
+ import { isAbsolute } from "node:path";
+ import { brandNumber, brandString } from "@deepseek-ai/dsh-brand";
+ import { assertNever, deepFreeze, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+@@ -1672,6 +1690,29 @@ var Session = class Session {
+ 	deriveMessages() {
+ 		const surface = this.surface;
+ 		const nodes = surface.nodes;
++		/* strata-context-protection-v1: pins inside summaries; a full build, and the cache is rebuilt after it. */
++		const strataPinned = strataPinnedEventTest(this);
++		if (strataPinned) {
++			const onSurface = new Set(nodes);
++			const messages = [];
++			for (const seq of nodes) {
++				const event = this.log[seq];
++				// Only at a compaction summary: a one-node rewrite (a pruned tool result) stands for its own original.
++				if (event?.type === "user/message" && event.data?.source?.kind === "compact-checkpoint" && event.surfaceOp && event.surfaceOp !== "append") {
++					const pinnedSeqs = [];
++					strataPinnedSources(this.log, event, strataPinned, pinnedSeqs, new Set());
++					for (const pinnedSeq of pinnedSeqs.sort((a, b) => a - b)) {
++						if (onSurface.has(pinnedSeq)) continue;
++						const pinnedMessage = this.deriveEventMessage(this.log[pinnedSeq]);
++						if (pinnedMessage) messages.push(pinnedMessage);
++					}
++				}
++				const msg = this.deriveEventMessage(event);
++				if (msg) messages.push(msg);
++			}
++			this.derivedGeneration = -1;
++			return messages;
++		}
+ 		const generation = surface.contentGeneration;
+ 		if (generation !== this.derivedGeneration) {
+ 			this.derived = [];

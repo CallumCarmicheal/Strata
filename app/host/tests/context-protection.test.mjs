@@ -23,7 +23,8 @@ test('protection follows stable request and session identity, with durable unpin
     assert.deepEqual([...protectedSurfaceSequences({ ...session, id: 'b' }, path)], [0]);
     const records = events.map(event => ({ type: 'event', event }));
     assert.equal(findProtectablePrompt(records, 'req-existing'), events[1]);
-    assert.equal(findProtectablePrompt([...records, { type: 'event', event: { seq: 2, surfaceOp: { op: 'replace' }, sourceEventSeqs: [1] } }], 'req-existing'), null);
+    // A summarized prompt can still be pinned: the Harness sends it in front of its summary.
+    assert.equal(findProtectablePrompt([...records, { type: 'event', event: { seq: 2, surfaceOp: { op: 'replace' }, sourceEventSeqs: [1] } }], 'req-existing'), events[1]);
   } finally { rmSync(dataDir, { recursive: true, force: true }); }
 });
 

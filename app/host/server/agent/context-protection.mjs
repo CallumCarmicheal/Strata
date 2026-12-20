@@ -6,7 +6,7 @@ export const protectedPromptPrefix = 'strata-protected-';
 
 export function protectionAvailable(harnessDir) {
   if (!harnessDir) return false;
-  return ['dsh-compaction-basic', 'dsh-compaction-tool-result-pruner'].every(name => {
+  return ['dsh-compaction-basic', 'dsh-compaction-tool-result-pruner', 'dsh-session'].every(name => {
     try {
       const packageDir = join(harnessDir, 'node_modules', '@deepseek-ai', name);
       const version = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).version;
@@ -43,28 +43,34 @@ export function hasProtectedMessages(path, sessionId) {
   return Object.hasOwn(index, sessionId) && Object.values(index[sessionId]).some(value => value === true || Array.isArray(value));
 }
 
-export function protectedSurfaceSequences(session, path = process.env.STRATA_CONTEXT_PROTECTION_INDEX) {
-  if (!path) return new Set();
+/**
+ * Whether a log event is pinned, for any event of the session (also one a summary has replaced), or null with no protection index.
+ * Read once per call: the index can change between requests.
+ */
+export function pinnedEventTest(session, path = process.env.STRATA_CONTEXT_PROTECTION_INDEX) {
+  if (!path) return null;
   const index = readIndex(path);
   const overrides = Object.hasOwn(index, session.id) ? index[session.id] : {};
   const replySequences = new Set(Object.values(overrides).filter(Array.isArray).flat());
-  return new Set(session.surface.nodes.filter(seq => {
+  return seq => {
     if (replySequences.has(seq)) return true;
     const event = session.eventAt(seq);
     const source = event?.type === 'user/message' ? event.data.source : null;
     const id = source?.kind === 'user' ? source.rpcId : null;
     return typeof id === 'string' && (Object.hasOwn(overrides, id) ? overrides[id] === true : id.startsWith(protectedPromptPrefix));
-  }));
+  };
 }
 
-// Surface membership for an original prompt can be proven from its append and
-// all subsequent replacements. A partial history without the append is insufficient.
+export function protectedSurfaceSequences(session, path = process.env.STRATA_CONTEXT_PROTECTION_INDEX) {
+  const pinned = pinnedEventTest(session, path);
+  return pinned ? new Set(session.surface.nodes.filter(pinned)) : new Set();
+}
+
+// A prompt is found by its original append. One a summary has since replaced can still be pinned: the Harness patch sends a pinned
+// original in front of the summary that covers it (dsh-session deriveMessages).
 export function findProtectablePrompt(records, requestId) {
   const events = records.filter(record => record.type === 'event').map(record => record.event);
-  const message = events.find(event => event.type === 'user/message' && event.data?.source?.kind === 'user' && event.data.source.rpcId === requestId);
-  if (!message) return null;
-  if (events.some(event => event.seq > message.seq && event.surfaceOp?.op === 'replace' && event.sourceEventSeqs?.includes(message.seq))) return null;
-  return message;
+  return events.find(event => event.type === 'user/message' && event.data?.source?.kind === 'user' && event.data.source.rpcId === requestId) ?? null;
 }
 
 /** A displayed reply can contain several Harness steps. Keep all its original
@@ -79,7 +85,5 @@ export function findProtectableReply(records, requestId) {
   // A steering prompt can make one transcript reply span different inputs.
   if (reply.some(event => event.type === 'user/message' && event.data.source?.kind === 'user')) return null;
   if (!reply.some(event => event.type === 'assistant/message' && event.surfaceOp === 'append')) return null;
-  const sequences = reply.filter(event => ['assistant/message', 'tool/result'].includes(event.type) && event.surfaceOp === 'append').map(event => event.seq);
-  const selected = new Set(sequences);
-  return events.some(event => event.surfaceOp?.op === 'replace' && event.sourceEventSeqs?.some(seq => selected.has(seq))) ? null : sequences;
+  return reply.filter(event => ['assistant/message', 'tool/result'].includes(event.type) && event.surfaceOp === 'append').map(event => event.seq);
 }
