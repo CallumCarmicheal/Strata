@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { capture as captureUserArgs, setFlag as setUserFlag, stamped as stampedUserArgs } from './native-user-args.mjs';
+import { engineTooOld, parseEngineVersion } from './engine-version.mjs';
 export const QWEN4_ARCH = 'qwen4exp_q4_lite';
 export const QWEN4_FAMILY = 'qwen4-35b-a3b';
 export const QWEN4_COMPONENT = 'strata-q4-lite';
@@ -234,6 +235,7 @@ export const qwen4EffortPatch = level => level === null || level === undefined ?
 /** Parallel requests on the .strata builds (strata-q4-lite --parallel N; mirrors qwen4_family.PARALLEL_*, the host test pins them).  0.2.27: the engine takes it (QWEN4_STRATA_READY.parallel).  The menu goes to 64, the DEFAULT is capped
  *  at 16 (a speed choice); the default is Q4-CORE's measured rule N0 = clamp(1 + floor((V - W - 0.625) / S(C)), 1, 16) (qwen4ParallelDefault).  Loop on = one request at a time. */
 export const QWEN4_PARALLEL_CHOICES = Object.freeze([1, 2, 4, 8, 16, 32, 64]);
+export const QWEN4_GGUF_PARALLEL_CHOICES = Object.freeze([1, 2, 4, 8]);
 export const QWEN4_PARALLEL_MAX = 64;
 export const QWEN4_PARALLEL_DEFAULT_CAP = 16;
 export const QWEN4_PARALLEL_EXPERT_GIB = Object.freeze({ compact: 8.0, balanced: 18.2, ultra: 23.3 });
@@ -262,11 +264,21 @@ export function qwen4ParallelDefault(build, vramGb, ctx = undefined, loopOn = fa
   if (w === undefined || !(v > 0)) return 1;
   return Math.max(1, Math.min(QWEN4_PARALLEL_DEFAULT_CAP, 1 + Math.floor((v - w - QWEN4_PARALLEL_ENGINE_FLOOR_GIB) / qwen4ParallelSlotGib(ctx))));
 }
-/** The run config's number of requests for a Qwen4 start: the saved `parallel` (the Settings field, the Terminal's --parallel) clamped to 1..PARALLEL_MAX where the .strata build runs slots and Loop is off; undefined (= remove the key) otherwise, so one request at a time. */
-export function qwen4ParallelFor(config, table = QWEN4_STRATA_READY) {
-  if (!qwen4ParallelOffered(qwen4BuildOfConfig(config), config?.backend, table) || qwen4LoopChoice(config) === 'on') return undefined;
+/** CUDA Qwen4 GGUF uses the main engine's --batch. Shape version 0.1.84 advertises up to eight slots. */
+export function qwen4GgufParallelChoices(config, shape) {
+  if (!isQwen4(config) || !isQwen4GgufBuild(qwen4BuildOfConfig(config)) || !/\.gguf$/i.test(qwen4ModelArg(config) ?? '')) return undefined;
+  if (shape?.usable !== true || shape.backend !== 'cuda' || (config.backend && config.backend !== 'cuda')) return undefined;
+  if (!parseEngineVersion(shape.version) || engineTooOld(shape.version, '0.1.84')) return undefined;
+  return QWEN4_GGUF_PARALLEL_CHOICES;
+}
+
+/** Keep the slot count for Serve to translate into the flag appropriate to the engine route. */
+export function qwen4ParallelFor(config, table = QWEN4_STRATA_READY, shape) {
+  if (qwen4LoopChoice(config) === 'on') return undefined;
+  const ggufChoices = qwen4GgufParallelChoices(config, shape);
+  const max = ggufChoices?.at(-1) ?? (qwen4ParallelOffered(qwen4BuildOfConfig(config), config?.backend, table) ? QWEN4_PARALLEL_MAX : undefined);
   const n = Math.floor(Number(config?.parallel));
-  return Number.isFinite(n) && n >= 1 ? Math.min(n, QWEN4_PARALLEL_MAX) : undefined;        // an explicit 1 stays (one request at a time); nothing saved = the measured default at the start
+  return max !== undefined && Number.isFinite(n) && n >= 1 ? Math.min(n, max) : undefined;
 }
 
 /** The RAM the system keeps while a Qwen4 model runs (owner rule, 0.2.26): 2 GiB for "Full performance", 20 % of the physical RAM for "Leave room for my work", the person's own RAM reserve (Settings) over both.

@@ -16,18 +16,20 @@ import { capture, merge, groups } from '../server/native-user-args.mjs';
 const ARGS = ['--pack', '/p', '--expert-cache', 'auto', '--spec', '4', '--max-context', '40000', '--kv', 'int8'];
 const CVEC = ['--control-vector-scaled', 'C:/vectors/mine.gguf:1.0', '--control-vector-layer-range', '4', '44', '--cvec-mode', 'project', '--cvec-dir', 'per-layer'];
 
-function fixture(config = {}, { gpus = [{ index: 0, vram_gb: 12 }] } = {}) {
+function fixture(config = {}, { gpus = [{ index: 0, vram_gb: 12 }], shapes = [], model = 'q2_0' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'strata-userargs-test-'));
   const install = join(root, 'install'), data = join(root, 'data');
   mkdirSync(install, { recursive: true });
   process.env.STRATA_INSTALL_DIR = install;
-  const path = join(install, 'strata-q2_0.json');
+  const path = join(install, `strata-${model}.json`);
   writeFileSync(path, JSON.stringify({ exe: 'component:strata-engine', tokenizer: join(install, 'tok'), args: ARGS, model_name: 'Qwen q2_0', port: 8080, ...config }));
+  mkdirSync(join(root, 'control', 'serve'), { recursive: true });
+  writeFileSync(join(root, 'control', 'serve', 'server.py'), 'cfg.get("parallel")\n');
   const saved = [];
   const control = {
     control: { dir: join(root, 'control') }, version: '0.2.0',
-    async installedModels() { return { install_dir: install, models: [{ id: 'q2_0', name: 'Qwen q2_0', source_config: path, component_status: 'present', context_tokens: 40000 }] }; },
-    async engine() { return { usable: true, backend: 'cuda', components_dir: 'E:\\c', engine: { version: '0.2.0', platform: 'windows-x86_64', backend: 'cuda', exe: 'E:\\e\\strata.exe', root: 'E:\\e' } }; },
+    async installedModels() { return { install_dir: install, models: [{ id: model, name: config.model_name ?? 'Qwen q2_0', source_config: path, component_status: 'present', context_tokens: 40000 }] }; },
+    async engine() { return { usable: true, backend: 'cuda', components_dir: 'E:\\c', shapes, engine: { version: '0.2.0', platform: 'windows-x86_64', backend: 'cuda', exe: 'E:\\e\\strata.exe', root: 'E:\\e' } }; },
     async saveProfile(name, file) { saved.push(JSON.parse(readFileSync(file, 'utf8'))); return {}; },
     async start() { return { ok: true, state: 'ready' }; },
     async stop() { return { ok: true }; },
@@ -38,6 +40,24 @@ function fixture(config = {}, { gpus = [{ index: 0, vram_gb: 12 }] } = {}) {
 const finish = async (native, id) => { for (let i = 0; i < 500; i++) { const job = native.state().jobs.find(j => j.id === id); if (job.state !== 'running') return job; await new Promise(r => setTimeout(r, 10)); } throw new Error('job did not finish'); };
 const reserveOf = args => args[args.indexOf('--vram-reserve-mib') + 1];
 const load = async (f, args = {}) => { const job = await finish(f.native, f.native.operation('load', { model: 'q2_0', vision: 'no', ...args }).id); assert.equal(job.state, 'done', job.error); return f.saved.at(-1); };
+
+test('a custom CUDA Qwen4 GGUF exposes concurrency and carries four slots into Serve', async () => {
+  const model = 'qwen4-35b-a3b-custom-heretic';
+  const shape = { component: 'strata-q4-lite', usable: true, engine: { version: '0.1.84', backend: 'cuda' } };
+  const f = fixture({ exe: 'component:strata-q4-lite', arch: 'qwen4exp_q4_lite', model_name: model,
+    custom: true, base_model: 'UD-IQ4_XS', parallel: 1 }, { model, shapes: [shape] });
+  try {
+    const gguf = `${f.path}.gguf`;
+    writeFileSync(gguf, 'fixture');
+    f.write({ ...f.read(), args: ['--native', gguf, '--max-context', '262144'] });
+    await f.native.refresh(true);
+    assert.deepEqual(f.native.settings(model).qwen4GgufParallelChoices, [1, 2, 4, 8]);
+    f.native.save(model, { values: { parallel: 4 } });
+    const launch = await load(f, { model });
+    assert.equal(launch.parallel, 4);
+    assert.equal(launch.args[launch.args.indexOf('--max-context') + 1], '262144');
+  } finally { await f.native.close(); f.cleanup(); }
+});
 
 test('the rule: groups, merge and capture', () => {
   assert.deepEqual(groups(['--a', '1', '--b', '--c', 'x', 'y']), [['--a', '1'], ['--b'], ['--c', 'x', 'y']]);
