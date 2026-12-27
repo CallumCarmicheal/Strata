@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Test','Build','Apply','Restore')][string]$Action,
