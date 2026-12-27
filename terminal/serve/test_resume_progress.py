@@ -5,12 +5,20 @@
 from __future__ import annotations
 
 import collections
+import json
 import queue
 import threading
 import time
 import unittest
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
 
-from serve.server import StrataEngine
+from serve import frontend
+from serve.frontend import ChatTemplate, Event
+from serve.server import ByteTokenizer, MockEngine, Service, StrataEngine, openai_chunks, prompt_progress, serve
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _make_batched_engine(slots: int = 2) -> StrataEngine:
@@ -327,6 +335,146 @@ class ResumeProgressDisplay(unittest.TestCase):
         self.assertTrue(done_a.wait(2.0))
         ta.join(2.0)
         tb.join(2.0)
+
+
+class RequestProgress(unittest.TestCase):
+    """`return_progress` with slots: each request reports its own prompt read, on its own stream."""
+
+    def start(self, e, prompt, req):
+        svc = SimpleNamespace(engine=e, model_for=lambda req: "m")
+        cancel, chunks, done = threading.Event(), [], threading.Event()
+
+        def events():
+            text = 0
+            for x in e.generate_batched(prompt, 4, {}, cancel):
+                if x is None:
+                    yield "ping", None
+                else:
+                    text += 1
+                    yield "event", Event("content", str(x))
+            yield "done", {"finish": "stop", "completion_tokens": text, "prompt_tokens": len(prompt)}
+
+        def work():
+            for c in openai_chunks(svc, req, prompt, False, None, 4, cancel, run=events()):
+                chunks.append(c)
+            done.set()
+
+        threading.Thread(target=work, daemon=True).start()
+        return chunks, done, cancel, svc
+
+    @staticmethod
+    def progress(chunks):
+        return [c["prompt_progress"] for c in list(chunks) if c is not None and "prompt_progress" in c]
+
+    def steps(self, chunks):
+        return [(p["total"], p["cache"], p["processed"]) for p in self.progress(chunks)]
+
+    def sent(self, e, start, n=1):
+        self.assertTrue(_wait_until(lambda: sum(s.startswith(start) for s in e.sent) == n), (start, e.sent))
+
+    def test_a_slot_reports_its_own_read_and_only_when_asked(self):
+        for req in ({"return_progress": True}, {}):
+            with self.subTest(req=req):
+                e = _make_batched_engine(2)
+                e.slot_busy[1] = True
+                chunks, done, cancel, svc = self.start(e, list(range(1, 30001)), req)
+                self.sent(e, "BGEN 0 ")
+                e.lines.put("RESUME 16384")
+                e.lines.put("PP 20480 30000 1000 4096.0")
+                e.lines.put("PP 28672 30000 2000 4096.0")
+                e.lines.put("PP 29990 30000 2300 4096.0")      # says the prompt is read: dropped, as with one slot
+                e.lines.put("T 7")
+                e.lines.put("DONE 1 30000 2300.0 10.0 stop 0 0 16384")
+                e.lines.put("BADM 0 0")
+                self.assertTrue(done.wait(5.0))
+                self.assertEqual(self.steps(chunks), [(30000, 16384, 20480), (30000, 16384, 28672)] if req else [])
+                self.assertEqual(sum(c is None for c in chunks), 1 if req else 3)
+                times = [p["time_ms"] for p in self.progress(chunks)]
+                self.assertEqual(times, sorted(times))
+                self.assertIsNone(prompt_progress(svc, cancel), "nothing once the answer began")
+
+    def test_the_solo_path_of_a_batched_engine(self):
+        e = _make_batched_engine(2)
+        chunks, done, _, _ = self.start(e, list(range(1, 30001)), {"return_progress": True})
+        self.sent(e, "GEN ")
+        e.lines.put("PP 8192 30000 1000 8192.0")              # no RESUME: nothing was reused
+        e.lines.put("T 7")
+        e.lines.put("DONE 1 30000 2300.0 10.0 stop 0 0 0")
+        self.assertTrue(done.wait(5.0))
+        self.assertEqual(self.steps(chunks), [(30000, 0, 8192)])
+
+    def test_a_queued_request_says_nothing_and_a_read_that_gave_way_keeps_its_numbers(self):
+        e = _make_batched_engine(2)
+        e.slot_busy[1] = True
+        a, a_done, a_cancel, svc = self.start(e, list(range(1, 30001)), {"return_progress": True})
+        self.sent(e, "BGEN 0 ")
+        e.lines.put("PP 20480 30000 1000 4096.0")             # the first leg reused nothing
+        self.assertTrue(_wait_until(lambda: len(self.steps(a)) == 1))
+        e.slot_busy[1] = False
+        b, b_done, b_cancel, _ = self.start(e, list(range(1, 201)), {"return_progress": True})
+        self.assertTrue(_wait_until(lambda: e.waiting >= 1))
+        self.assertIsNone(prompt_progress(svc, b_cancel), "A's read is not B's")
+        time.sleep(0.2)                                       # B's queue time is not part of its read
+        e.lines.put("PP 24576 30000 1200 4096.0")
+        self.sent(e, "BYIELD 0")
+        e.lines.put("YIELDED 0 24576")
+        e.lines.put("DONE 0 30000 1200.0 0.0 cancel 0 0 0")
+        e.lines.put("BADM 0 0")
+        self.sent(e, "BGEN 1 ")
+        e.lines.put("RESUME 20")
+        e.lines.put("PP 100 200 10 1000.0")
+        self.assertTrue(_wait_until(lambda: len(self.steps(b)) == 1))
+        self.assertEqual(prompt_progress(svc, a_cancel)["processed"], 24576)
+        e.lines.put("T 9")
+        e.lines.put("DONE 1 200 20.0 5.0 stop 0 0 20")
+        e.lines.put("BADM 1 0")
+        self.assertTrue(b_done.wait(5.0))
+        self.sent(e, "BGEN 0 ", 2)
+        e.lines.put("RESUME 24576")                           # its own work of the first leg, not a kept prefix
+        e.lines.put("PP 28672 30000 300 4096.0")
+        e.lines.put("T 10")
+        e.lines.put("DONE 1 30000 400.0 10.0 stop 0 0 24576")
+        e.lines.put("BADM 0 0")
+        self.assertTrue(a_done.wait(5.0))
+        self.assertEqual(self.steps(b), [(200, 20, 100)])
+        self.assertLess(self.progress(b)[0]["time_ms"], 200)
+        self.assertEqual(self.steps(a), [(30000, 0, 20480), (30000, 0, 24576), (30000, 0, 28672)])
+        self.assertGreaterEqual(self.progress(a)[-1]["time_ms"], 200, "from the start of its read, over both legs")
+
+
+class CanDisableThinking(unittest.TestCase):
+    """GET /v1/models `reasoning.can_disable`, over HTTP: does `reasoning_effort: "none"` really turn thinking off?"""
+
+    def ask(self, family, source=None):
+        tok = ByteTokenizer()
+        svc = Service(MockEngine(tok, "x"), tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        svc.aliases = ["other"]
+        if source is not None:
+            svc.template.source = source
+        httpd = serve(svc, port=0)
+        try:
+            svc.set_family(family)
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+            with urllib.request.urlopen(base + "/v1/models", timeout=10) as r:
+                rows = json.loads(r.read())["data"]
+            with urllib.request.urlopen(base + "/metrics", timeout=10) as r:
+                engine = json.loads(r.read())["engine"]
+        finally:
+            frontend.use_family(None)
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertEqual([r["id"] for r in rows], [svc.model, "other"])
+        self.assertEqual(rows[0].get("reasoning"), rows[1].get("reasoning"))
+        self.assertEqual(rows[0].get("reasoning"), engine.get("reasoning"), "the app reads it from /metrics")
+        return rows[0].get("reasoning")
+
+    def test_families(self):
+        self.assertEqual(self.ask(None), {"can_disable": True})
+        self.assertEqual(self.ask("qwen4"), {"can_disable": True})
+        self.assertEqual(self.ask("muse"), {"can_disable": False})
+
+    def test_a_template_without_the_switch_is_not_known(self):
+        self.assertIsNone(self.ask(None, source="{{ messages }}"))
 
 
 if __name__ == "__main__":

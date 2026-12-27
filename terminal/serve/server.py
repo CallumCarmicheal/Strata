@@ -2597,6 +2597,29 @@ class StrataEngine:
             return any(length * 2 <= plen and (free or parked or getattr(request, "_strata_preslot", None) is not None)
                        for length, _, _, _, request, parked in self.wait_lens)
 
+    @staticmethod
+    def _note_read(cancel, read: dict | None, done: int | None = None, total: int | None = None) -> None:
+        """`return_progress` with slots: `self.progress` is one line for the whole engine, so each request keeps its own
+        prompt read on its cancel Event (as its id), for prompt_progress().  `read` alone: the read was sent.  With
+        `total` it is a PP line.  Without `total` it is what the slot reused, or where a read gave way; only what the
+        first leg reused is `cache` (a read that goes on after giving way reuses its own work).  None: it is over."""
+        cancel._strata_progress = read
+        if read is None:
+            return
+        now = time.monotonic()
+        if read["began"] is None:
+            read["began"] = now
+        if done is None:
+            return
+        if total is None:
+            if read["cache"] is None:
+                read["cache"] = max(0, done)
+            return
+        if read["cache"] is None:                       # an engine that prints no RESUME, or nothing was reused
+            read["cache"] = 0
+        read["total"], read["time_ms"] = total, (now - read["began"]) * 1000
+        read["processed"] = max(read["processed"] or 0, min(max(0, done), total))
+
     def generate_batched(self, ids, max_new, sampling, cancel, embeddings=None):
         """--batch.  Alone (no slot busy, nobody waiting): the solo path (GEN, with drafts: the fastest stream)
         - and when another request arrives meanwhile, this one is STOPped and continues in a batch slot (BGEN with
@@ -2632,8 +2655,17 @@ class StrataEngine:
             nonlocal first_at
             if first_at is None:
                 first_at = time.time()
+                self._note_read(cancel, None)
             pending.append(t)
         prompt, left = list(ids), int(max_new)
+        read = {"began": None, "cache": None, "total": len(prompt), "processed": None, "time_ms": 0}
+        cancel._strata_progress = None                  # (a later pass of the same request starts its own read)
+
+        def reading(done=None, total=None):
+            if first_at is None:                        # (a leg after the first token reads the reply so far, not the prompt)
+                if self._yielded is not None and read["cache"] is None:
+                    read["cache"] = 0                   # it gave way and nothing was said to be reused
+                self._note_read(cancel, read, done, total)
 
         def leg_keys() -> str:
             """The budget's hold counts what this pass still has: a leg that starts after `out` tokens of it holds the rest (at least one);
@@ -2659,6 +2691,7 @@ class StrataEngine:
         pre = getattr(cancel, "_strata_preslot", None)
         if pre is not None:                             # STRATA_COALESCE_PREFILL: a request before this one read the prompt into this slot
             slot, cancel._strata_preslot = pre, None
+            read["cache"] = 0                           # (its RESUME counts what was read for it, not a kept conversation)
         phase = "none"            # solo -> (admit -> slot) ; "done" once the engine has finished with this request
         stop_sent = False
         admission_pending, admission_before = False, None   # the admission's DONE is partial until BADM 0 or BDONE
@@ -2731,6 +2764,7 @@ class StrataEngine:
                         started()
                     phase = "solo"
                     self._ctl_mode, self._ctl_result, self._yielded = "solo", None, None
+                    reading()
                     self._ctl_erred = False
                     def others():
                         with self.slot_cv:
@@ -2748,6 +2782,7 @@ class StrataEngine:
                             if reserved is not None:
                                 self._send_for(born, f"BYIELD {reserved}")
                     def solo_progress(done: int, total: int | None):
+                        reading(done, total)
                         if total is not None:
                             return
                         ptotal = len(prompt)
@@ -2913,6 +2948,7 @@ class StrataEngine:
                     admission_pending, admission_before = True, self.last
                     phase = "admit"
                     self._ctl_mode, self._ctl_result, self._yielded = "batch", None, None
+                    reading()
                     self._ctl_erred = False
                     asked = False
 
@@ -2925,6 +2961,7 @@ class StrataEngine:
 
                     def note_progress(done: int, total: int | None):
                         # the terminal layer's live prompt counter (the batch admission path)
+                        reading(done, total)
                         if live["state"] != "reading":
                             return
                         ptotal = len(prompt) if total is None else total
@@ -2960,6 +2997,7 @@ class StrataEngine:
                         self._ctl_erred = False
                         self._park_slot(slot)
                         slot, slot_read_so_far = None, 0
+                        read.update(cache=None, processed=None)    # another slot: what it holds is not known yet
                         continue
                     cont = bool(self._ctl_result and self._ctl_result[1])
                     admission_pending = cont
@@ -3008,6 +3046,8 @@ class StrataEngine:
                         live["generated"] = len(out)
                         if live["first_token"] is None:
                             live.update(state="decoding", first_token=first_at or time.time())
+                            first_at = first_at or live["first_token"]
+                            self._note_read(cancel, None)
                         if cancel.is_set():
                             if not stop_sent:
                                 self._send_for(born, f"BSTOP {slot}")
@@ -3360,6 +3400,8 @@ class StrataEngine:
                 used[slot] = now
             self._send_for(born, f"{head} {','.join(str(int(t)) for t in ids)}")
             sent = True
+            read = {"began": None, "cache": None, "total": len(ids), "processed": None, "time_ms": 0}
+            self._note_read(cancel, read)
             started = getattr(cancel, "_strata_queue_started", None)
             if started is not None:
                 started()
@@ -3415,6 +3457,7 @@ class StrataEngine:
                     if live["state"] != "decoding":
                         live["state"] = "decoding"
                         live["first_token"] = time.time()
+                        self._note_read(cancel, None)
                     live["generated"] += 1
                     yield t
                 elif line.startswith("PP "):
@@ -3427,6 +3470,8 @@ class StrataEngine:
                                 self.prefill_tok_s_mean = float(f[5])
                             if len(f) >= 7 and f[6].lstrip("-").isdigit():
                                 self.reused = int(f[6])
+                                self._note_read(cancel, read, int(f[6]))
+                            self._note_read(cancel, read, done_i, total)
                             live["prompt_read"] = max(live.get("prompt_read") or 0, done_i)
                             rate = self.prefill_tok_s_mean or 0.0
                             chunk = done_i - read_to
@@ -5756,6 +5801,14 @@ class Service:
         import serve.frontend as _frontend
         _frontend.use_family(family)
 
+    def thinking_can_disable(self) -> bool | None:
+        """GET /v1/models `reasoning.can_disable`: does `reasoning_effort: "none"` really turn thinking off?  None: not
+        known.  Muse's template has no off switch (none is low); every other family set_family() names has one, and the
+        Qwen form has one when its template reads `enable_thinking`."""
+        if self.family is not None:
+            return self.family != "muse"
+        return True if "enable_thinking" in (getattr(self.template, "source", "") or "") else None
+
     _force_text = None
     wrap_up = None          # the family's own wrap-up of a thinking budget (set_family); None: the Qwen form's
 
@@ -6908,6 +6961,9 @@ class Service:
                   # KV cache is gone and the Context gauge must not show it as cached
                   "gen": getattr(self.engine, "gen", None),
                   **dict(getattr(self.engine, "info", {}) or {})}
+        can_disable = self.thinking_can_disable()
+        if can_disable is not None:                     # the app's own GET /v1/models reads it here
+            engine["reasoning"] = {"can_disable": can_disable}
         if getattr(self.engine, "ling32_engine", False) is True:     # Ling-3.2-Air: the memory tier, experts per tier, the lookahead hit rate, tok/s (serve/ling32_kind.py)
             engine["ling32"] = ling32_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals, args=(getattr(self.engine, "spawn", None) or (None, []))[1])
         if getattr(self.engine, "nemochonk_engine", False) is True:   # NemoChonk-Nano-95B-A7B: the memory tier, experts per tier, tok/s (serve/nemochonk_kind.py)
@@ -8912,15 +8968,20 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
 # ------------------------------------------------------------------------------------------------ OpenAI
 
 
-def prompt_progress(svc: Service):
+def prompt_progress(svc: Service, cancel=None):
     """The last PP line as llama.cpp's `prompt_progress`, so a client written for llama.cpp reads both servers: the
     same four fields, `time_ms` elapsed since prompt reading started, and `processed` counting from token 0 so that a
     client takes the reused prefix out with `cache` (llama.cpp's rule: the timed progress is
     `(processed-cache)/(total-cache)`).  None when there is nothing to say: no PP yet, or the line that says the prompt
-    is read.  An engine too old to print RESUME gives `cache` 0, which only makes a reused prefix count as work."""
+    is read.  An engine too old to print RESUME gives `cache` 0, which only makes a reused prefix count as work.
+    With slots (--batch) the numbers are the ones this request keeps on its own `cancel` (StrataEngine._note_read)."""
     engine = svc.engine
     if getattr(engine, "batch", 0):      # --batch: the engine's progress is one global line, not this request's
-        return None
+        own = getattr(cancel, "_strata_progress", None)
+        if not own or own["processed"] is None or own["total"] - own["processed"] <= PP_DONE_TAIL:
+            return None
+        return {"total": int(own["total"]), "cache": int(own["cache"] or 0), "processed": int(own["processed"]),
+                "time_ms": int(own["time_ms"])}
     progress = getattr(engine, "progress", None)
     if not progress:
         return None
@@ -8973,7 +9034,7 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
         if kind == "ping":
             # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
             # now it carries the progress when the client asked, and stays the comment when there is nothing to report.
-            pp = prompt_progress(svc) if want_progress else None
+            pp = prompt_progress(svc, cancel) if want_progress else None
             if pp is not None:
                 yield from first()
             yield None if pp is None else {**chunk({}), "prompt_progress": pp}
@@ -9912,6 +9973,9 @@ def make_handler(svc: Service):
                              "meta": {"n_ctx": ctx, "llamaswap": {"max_output_tokens": cap}},
                              "architecture": {"input_modalities": ["text", "image"] if svc.has_vision() else ["text"],
                                               "output_modalities": ["text"]}}
+                    can_disable = svc.thinking_can_disable()
+                    if can_disable is not None:
+                        model["reasoning"] = {"can_disable": can_disable}
                     if not loaded and (svc.idle_unload_s or getattr(svc.engine, "unloaded", False)):
                         model["status"] = {"value": "unloaded"}   # like llama-server's router: listed, loads on use
                         loaded = True

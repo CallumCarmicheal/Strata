@@ -58,6 +58,14 @@ test('n_ctx falls back to the load-time context, and is omitted when neither is 
   assert.equal('n_ctx' in blind[0].meta, false, 'no number is invented when the window is unknown');
 });
 
+test('reasoning.can_disable is the engine\'s answer, and is left out when it gave none', () => {
+  const rows = can_disable => nativeModelEntries([instance({ metrics: { engine: { max_context: 262144, reasoning: { can_disable } } } })]);
+  assert.deepEqual(rows(true).map(r => r.reasoning), [{ can_disable: true }, { can_disable: true }], 'alias rows carry it too');
+  assert.deepEqual(rows(false)[0].reasoning, { can_disable: false });
+  assert.equal('reasoning' in rows(undefined)[0], false);
+  assert.equal('reasoning' in nativeModelEntries([instance({ metrics: null })])[0], false);
+});
+
 test('a text-only model advertises text input only', () => {
   const rows = nativeModelEntries([instance({ vision: false, aliases: [] })]);
   assert.equal(rows.length, 1, 'no aliases means exactly one row');

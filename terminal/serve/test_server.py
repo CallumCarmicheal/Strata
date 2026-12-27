@@ -8133,7 +8133,8 @@ class AnswerBeforeTheBody(unittest.TestCase):
 
 
 class PromptProgressBatch(unittest.TestCase):
-    """#837: under --batch the engine's progress is one global line: prompt_progress() says nothing."""
+    """#837: under --batch the engine's progress is one global line: prompt_progress() never reports it, only what the
+    request kept on its own cancel (test_resume_progress.py reads that from a batched engine)."""
 
     def test_nothing_under_batch(self):
         from serve.server import prompt_progress
@@ -8142,6 +8143,7 @@ class PromptProgressBatch(unittest.TestCase):
         self.assertEqual(prompt_progress(svc), {"total": 4096, "cache": 0, "processed": 512, "time_ms": 900})
         engine.batch = 2
         self.assertIsNone(prompt_progress(svc))
+        self.assertIsNone(prompt_progress(svc, threading.Event()), "queued: its read has not begun")
 
 
 class VisionArgs(unittest.TestCase):

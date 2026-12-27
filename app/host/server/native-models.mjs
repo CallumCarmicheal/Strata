@@ -11,6 +11,8 @@ export function nativeModelEntries(instances) {
     const n_ctx = tokens(i.metrics?.engine?.max_context) ?? tokens(i.context);
     // #5893: also as context_length, the field OpenAI-style clients read; a client that needs the window then has no reason to use the
     // engine's private port, whose key is new at every load
+    // whether reasoning_effort "none" really turns thinking off: the engine's own answer, left out when it gave none
+    const canDisable = i.metrics?.engine?.reasoning?.can_disable;
     const entry = {
       id: i.apiModelId,
       object: 'model',
@@ -18,6 +20,7 @@ export function nativeModelEntries(instances) {
       status: { value: 'loaded' },
       architecture: { input_modalities: i.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
       ...(n_ctx ? { context_length: n_ctx } : {}),
+      ...(typeof canDisable === 'boolean' ? { reasoning: { can_disable: canDisable } } : {}),
       meta: { instanceId: i.id, gpus: i.gpus, label: i.label, aliases: i.aliases, ...(n_ctx ? { n_ctx } : {}) },
     };
     rows.push(entry);
