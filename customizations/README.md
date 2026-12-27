@@ -27,7 +27,7 @@ Run the commands from the repo root. Use the path to the official app installati
 
 ```powershell
 $app = 'N:\ai\Strata'
-$stage = Join-Path $env:TEMP 'strata-0235-custom-stage'
+$stage = Join-Path $env:TEMP 'strata-0244-custom-stage'
 ./customizations/CustomStrata.ps1 -Action Test -InstallRoot $app
 ./customizations/CustomStrata.ps1 -Action Build -InstallRoot $app -StageRoot $stage -Feature Context,Browser
 ./customizations/CustomStrata.ps1 -Action Apply -InstallRoot $app -StageRoot $stage -Feature Context,Browser -DryRun
@@ -36,6 +36,8 @@ $stage = Join-Path $env:TEMP 'strata-0235-custom-stage'
 `Test` checks the app version and the pinned Harness separately, including package versions, original and patched SHA-256 hashes, and a forward or reverse `git apply --check`. A changed version or file hash requires review and testing before updating the manifest. `Build` copies the Harness into staging before applying its patch. The originals are preserved in the official bundle and in each deployment backup. [Compatibility manifest](/N:/Programming/Strata/MyStrata/customizations/manifest.json) · [Harness patch](/N:/Programming/Strata/MyStrata/customizations/patches/context-protection-v1.patch)
 
 After the dry run passes, close Strata and repeat `Apply` without `-DryRun`. Save the deployment ID. The script records the source commit, patch digest, feature selection, original hashes, and timestamp under the installation's `.custom-strata` directory. It verifies the staged payload before replacing resources. An interrupted apply can be recovered through `Restore` with the recorded ID. Apply and restore touch the host and three Harness modules. Your data, model directory, desktop executable, and official updater are outside the replacement set.
+
+If Windows prevents renaming the host directory, the script makes and verifies a full copy of the original host first. It then replaces the files individually and uses the same deployment record to restore them if interrupted.
 
 ```powershell
 ./customizations/CustomStrata.ps1 -Action Restore -InstallRoot $app -DeploymentId '<deployment ID>' -DryRun

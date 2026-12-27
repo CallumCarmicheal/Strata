@@ -55,6 +55,27 @@ try {
     if (!$failed) { throw 'The deliberate deployment failure did not occur.' }
     Verify 'Compatible'
     if (!(Test-Path -LiteralPath $hostPackage)) { throw 'Rollback did not preserve the host.' }
+    $previousDirectory = [Environment]::CurrentDirectory
+    [Environment]::CurrentDirectory = $hostPath
+    try {
+        $id = Deploy
+        Verify 'Already applied'
+        $journalPath = Join-Path $install ".custom-strata/$($manifest.strataVersion)/$id/deployment.json"
+        $journal = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+        if (!$journal.hostInPlace) { throw 'The deployment did not handle the locked host directory in place.' }
+        & $script -Action Restore -InstallRoot $install -DeploymentId $id -DryRun
+        & $script -Action Restore -InstallRoot $install -DeploymentId $id
+        Verify 'Compatible'
+        $id = Deploy
+        # Recreate an interrupted in-place deployment with a mix of old and new files.
+        $journalPath = Join-Path $install ".custom-strata/$($manifest.strataVersion)/$id/deployment.json"
+        $journal = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+        $journal.status = 'Prepared'
+        $journal | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $journalPath
+        Remove-Item -LiteralPath (Join-Path $hostPath '.strata-detachable-browser')
+        & $script -Action Restore -InstallRoot $install -DeploymentId $id
+        Verify 'Compatible'
+    } finally { [Environment]::CurrentDirectory = $previousDirectory }
     $target = Join-Path $harness $manifest.context.files[0].path
     Add-Content -LiteralPath $target -Value '// changed file'
     Verify 'Conflict'

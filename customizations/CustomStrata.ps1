@@ -19,7 +19,13 @@ $patch = Join-Path $PSScriptRoot $manifest.context.patch
 
 function Read-Json($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Hash($Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
-function Write-Json($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding utf8 }
+function Write-Json($Value, $Path) {
+    $temp = "$Path.$([guid]::NewGuid()).tmp"
+    try {
+        $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $temp -Encoding utf8
+        [IO.File]::Move($temp, $Path, $true)
+    } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp } }
+}
 function Move-Directory($From, $To) {
     $fromPath = (Resolve-Path -LiteralPath $From).ProviderPath
     foreach ($path in @($fromPath, [IO.Path]::GetFullPath($To))) {
@@ -46,6 +52,27 @@ function Replace-File($From, $To) {
         Copy-Item -LiteralPath $From -Destination $temp
         [IO.File]::Move($temp, $To, $true)
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp } }
+}
+function Set-HostFiles($Source, $Current, $Desired) {
+    # The entries are relative paths and SHA-256 digests from verified host trees.
+    foreach ($entry in $Desired) {
+        if ($entry -cin $Current) { continue }
+        $relative = $entry.Substring(0, $entry.Length - 65)
+        $target = Join-Path $hostDir $relative
+        $null = New-Item -Path (Split-Path -Parent $target) -ItemType Directory -Force
+        Replace-File (Join-Path $Source $relative) $target
+    }
+    $desiredPaths = @($Desired | ForEach-Object { $_.Substring(0, $_.Length - 65) })
+    foreach ($entry in $Current) {
+        $relative = $entry.Substring(0, $entry.Length - 65)
+        if ($relative -notin $desiredPaths) { Remove-Item -LiteralPath (Join-Path $hostDir $relative) -Force }
+    }
+}
+function Assert-RegularHostTree {
+    $items = @(Get-Item -LiteralPath $hostDir -Force) + @(Get-ChildItem -LiteralPath $hostDir -Recurse -Force)
+    if ($items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+        throw 'Cannot replace host files through a symbolic link or junction.'
+    }
 }
 function Check-Harness($Directory) {
     $bundle = Join-Path $Directory 'BUNDLE.json'
@@ -135,7 +162,17 @@ $backupRoot = Join-Path $install ".custom-strata\$($manifest.strataVersion)"
 function Restore-Deployment($Backup, $Journal) {
     if ((Hash $exe) -ne $Journal.desktopHash) { throw 'The desktop executable changed since deployment.' }
     $originalHost = Join-Path $Backup 'host-original'
-    if (Test-Path -LiteralPath $originalHost) {
+    if ($Journal.hostInPlace) {
+        $originalHost = Join-Path $Backup 'host-original-in-place'
+        Assert-RegularHostTree
+        if (!(Check-Tree $originalHost $Journal.beforeHost)) { throw 'Original host backup failed verification.' }
+        $currentHost = @(Get-TreeHashes $hostDir)
+        if ($Journal.status -eq 'Prepared') {
+            if ($currentHost | Where-Object { $_ -cnotin $Journal.beforeHost -and $_ -cnotin $Journal.afterHost }) { throw 'The current host contains files outside the recorded deployment.' }
+        } elseif (!(Check-Tree $hostDir $(if ($Journal.status -eq 'Restored') { $Journal.beforeHost } else { $Journal.afterHost }))) {
+            throw 'The current host differs from the recorded deployment.'
+        }
+    } elseif (Test-Path -LiteralPath $originalHost) {
         if (!(Check-Tree $originalHost $Journal.beforeHost)) { throw 'Original host backup failed verification.' }
         if ((Test-Path -LiteralPath $hostDir) -and !(Check-Tree $hostDir $Journal.afterHost)) { throw 'The current host differs from the deployed host.' }
     } elseif (!(Check-Tree $hostDir $Journal.beforeHost)) { throw 'The original host is missing.' }
@@ -145,11 +182,17 @@ function Restore-Deployment($Backup, $Journal) {
         if ((Hash (Join-Path $harness $file.path)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The current dependency differs from the recorded files: $($file.path)." }
     }
     if ($DryRun) { return }
+    if ($Journal.hostInPlace -and $Journal.status -eq 'Applied') {
+        $Journal.status = 'Prepared'
+        Write-Json $Journal (Join-Path $Backup 'deployment.json')
+    }
     foreach ($file in $Journal.files) {
         $target = Join-Path $harness $file.path
         if ((Hash $target) -ne $file.beforeSha256) { Replace-File (Join-Path (Join-Path $Backup 'files') $file.path) $target }
     }
-    if (Test-Path -LiteralPath $originalHost) {
+    if ($Journal.hostInPlace) {
+        Set-HostFiles $originalHost $currentHost $Journal.beforeHost
+    } elseif (Test-Path -LiteralPath $originalHost) {
         if (Test-Path -LiteralPath $hostDir) { Move-Directory $hostDir (Join-Path $Backup ('host-removed-' + [guid]::NewGuid())) }
         Move-Directory $originalHost $hostDir
     }
@@ -203,14 +246,26 @@ foreach ($file in $files) {
     Copy-Item -LiteralPath (Join-Path $harness $file.path) -Destination $saved
     if ((Hash $saved) -ne $file.beforeSha256) { throw 'Dependency backup failed verification.' }
 }
-$journal = [pscustomobject]@{ version = $version; desktopHash = Hash $exe; commit = $build.commit; patchHash = $build.patchHash; features = $Feature; files = $files; time = (Get-Date).ToUniversalTime().ToString('o'); status = 'Prepared'; beforeHost = @(Get-TreeHashes $hostDir); afterHost = @($build.host) }
+$journal = [pscustomobject]@{ version = $version; desktopHash = Hash $exe; commit = $build.commit; patchHash = $build.patchHash; features = $Feature; files = $files; time = (Get-Date).ToUniversalTime().ToString('o'); status = 'Prepared'; beforeHost = @(Get-TreeHashes $hostDir); afterHost = @($build.host); hostInPlace = $false }
 $journalPath = Join-Path $backup 'deployment.json'
 Write-Json $journal $journalPath
 Write-Output "Deployment ID $id"
 try {
     foreach ($file in $files) { Replace-File (Join-Path (Join-Path $stage 'harness') $file.path) (Join-Path $harness $file.path) }
-    Move-Directory $hostDir (Join-Path $backup 'host-original')
-    Move-Directory $incoming $hostDir
+    $originalHost = Join-Path $backup 'host-original'
+    try { Move-Directory $hostDir $originalHost }
+    catch {
+        # A Windows directory handle can deny renaming the root while allowing file replacements.
+        if ($_.Exception.InnerException.HResult -ne -2147024864) { throw }
+        Assert-RegularHostTree
+        $copy = Join-Path $backup 'host-original-in-place'
+        Copy-Item -LiteralPath $hostDir -Destination $copy -Recurse
+        if (!(Check-Tree $copy $journal.beforeHost)) { throw 'Original host backup failed verification.' }
+        $journal.hostInPlace = $true
+        Write-Json $journal $journalPath
+        Set-HostFiles $incoming $journal.beforeHost $journal.afterHost
+    }
+    if (!$journal.hostInPlace) { Move-Directory $incoming $hostDir }
     if (!(Check-Tree $hostDir $journal.afterHost) -or ($files.Count -and (Check-Harness $harness) -ne 'Already applied')) { throw 'Deployed files failed verification.' }
     $journal.status = 'Applied'
     Write-Json $journal $journalPath
