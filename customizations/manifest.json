@@ -29,5 +29,15 @@
         "afterSha256": "1eceb6e13e820454eb18ce5823c6d7c3c1e2881e0962d12c224a22fc03af90f3"
       }
     ]
+  },
+  "api": {
+    "files": [
+      {
+        "root": "control",
+        "path": "serve/server.py",
+        "source": "terminal/serve/server.py",
+        "beforeSha256": "fcdfdf92f283631ed0a1d45506085e4f5b51239c9e7ec7efbea267fc44ae45d1"
+      }
+    ]
   }
 }

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OriginalHarness,
+    [Parameter(Mandatory)][string]$OriginalControl,
     [Parameter(Mandatory)][string]$StageRoot
 )
 $ErrorActionPreference = 'Stop'
@@ -18,12 +19,18 @@ foreach ($file in @('BUNDLE.json') + @($manifest.context.files.path) + @($manife
     $null = New-Item -Path (Split-Path -Parent $destination) -ItemType Directory -Force
     Copy-Item -LiteralPath (Join-Path $OriginalHarness $file) -Destination $destination
 }
+foreach ($file in $manifest.api.files) {
+    $destination = Join-Path (Join-Path $install $file.root) $file.path
+    $null = New-Item -Path (Split-Path -Parent $destination) -ItemType Directory -Force
+    Copy-Item -LiteralPath (Join-Path $OriginalControl $file.path) -Destination $destination
+}
 function Verify($Expected) {
     $report = & $script -Action Test -InstallRoot $install
     if ($report.HarnessPatch -ne $Expected) { throw "Expected $Expected, got $($report.HarnessPatch)" }
+    if ($Expected -in 'Compatible','Already applied' -and $report.Api -ne $Expected) { throw "Expected server files $Expected, got $($report.Api)" }
 }
 function Deploy {
-    $result = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser
+    $result = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser,Api
     if ($result -notmatch '^Deployment ID ([0-9a-f]{32})$') { throw "Unexpected deploy result $result" }
     return $result.Substring('Deployment ID '.Length)
 }
@@ -31,7 +38,7 @@ try {
     Verify 'Compatible'
     $id = Deploy
     Verify 'Already applied'
-    $again = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser
+    $again = & $script -Action Apply -InstallRoot $install -StageRoot $StageRoot -Feature Context,Browser,Api
     if ($again -ne 'Already applied') { throw 'Application is not idempotent.' }
     & $script -Action Restore -InstallRoot $install -DeploymentId $id -DryRun
     & $script -Action Restore -InstallRoot $install -DeploymentId $id
@@ -76,6 +83,15 @@ try {
         & $script -Action Restore -InstallRoot $install -DeploymentId $id
         Verify 'Compatible'
     } finally { [Environment]::CurrentDirectory = $previousDirectory }
+    $server = Join-Path (Join-Path $install $manifest.api.files[0].root) $manifest.api.files[0].path
+    $original = [IO.File]::ReadAllBytes($server)
+    Add-Content -LiteralPath $server -Value '# changed file'
+    if ((& $script -Action Test -InstallRoot $install).Api -ne 'Conflict') { throw 'A changed server file was not reported.' }
+    $failed = $false
+    try { $null = Deploy } catch { $failed = $true }
+    if (!$failed) { throw 'A changed server file was replaced.' }
+    [IO.File]::WriteAllBytes($server, $original)
+    Verify 'Compatible'
     $target = Join-Path $harness $manifest.context.files[0].path
     Add-Content -LiteralPath $target -Value '// changed file'
     Verify 'Conflict'

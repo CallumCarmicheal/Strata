@@ -13,6 +13,7 @@ Custom builds show `v0.2.44-crc` in the window title and in Settings. The update
 - Supported CUDA Qwen4 GGUF models, including custom imports, offer **Native engine settings → Serving → Concurrent requests**. Choose 1, 2, 4, or 8, save, and reload the model. Leave Loop off. Each request has its own context limit and uses additional memory. The engine can start with fewer slots if memory is tight.
 - While a chat is compacted, the **Compaction** tab in the right sidebar shows the summary as the model writes it. Reasoning appears there too when the model produces any. Strata turns it off for summaries on models that support that. Set `STRATA_COMPACTION_REASONING=on` before starting Strata to keep it.
 - A dashed line in the chat marks where older messages were compacted. Select it to read the summary the model now has instead. It is read from the Harness session log, so it also appears for compactions made before this build.
+- The model server answers two more questions for API clients (feature `Api`). With several slots, a streamed chat request with `"return_progress": true` gets the same `prompt_progress` numbers as with one slot, for its own prompt. `GET /v1/models` says `"reasoning": {"can_disable": true}` when `"reasoning_effort": "none"` really turns thinking off, `false` for Muse, and nothing when that is not known.
 
 New user pins are identified by the durable Harness prompt request ID. Later changes are stored beside the host's agent data in `context-protection.json`. A reply pin protects its underlying assistant messages and associated tool results as a unit. The patched selector chooses balanced spans between protected nodes, and rechecks protection before committing a replacement. The pinned nodes stay in their original positions and count toward the Harness's existing request meter. The panel estimates text size separately. Actual provider token usage and tool results can make the effective cost higher.
 
@@ -24,19 +25,19 @@ The separate browser window uses the same Chrome instance, temporary profile, an
 
 ## Verify, build, and deploy
 
-Run the commands from the repo root. Use the path to the official app installation and a new staging directory outside it. Pass `-Feature Context` or `-Feature Browser` to build and deploy just that feature.
+Run the commands from the repo root. Use the path to the official app installation and a new staging directory outside it. Pass `-Feature Context`, `-Feature Browser` or `-Feature Api` to build and deploy just that feature.
 
 ```powershell
 $app = 'N:\ai\Strata'
 $stage = Join-Path $env:TEMP 'strata-0244-custom-stage'
 ./customizations/CustomStrata.ps1 -Action Test -InstallRoot $app
-./customizations/CustomStrata.ps1 -Action Build -InstallRoot $app -StageRoot $stage -Feature Context,Browser
-./customizations/CustomStrata.ps1 -Action Apply -InstallRoot $app -StageRoot $stage -Feature Context,Browser -DryRun
+./customizations/CustomStrata.ps1 -Action Build -InstallRoot $app -StageRoot $stage -Feature Context,Browser,Api
+./customizations/CustomStrata.ps1 -Action Apply -InstallRoot $app -StageRoot $stage -Feature Context,Browser,Api -DryRun
 ```
 
 `Test` checks the app version and the pinned Harness separately, including package versions, original and patched SHA-256 hashes, and a forward or reverse `git apply --check`. A changed version or file hash requires review and testing before updating the manifest. `Build` copies the Harness into staging before applying its patch. The originals are preserved in the official bundle and in each deployment backup. [Compatibility manifest](/N:/Programming/Strata/MyStrata/customizations/manifest.json) · [Harness patch](/N:/Programming/Strata/MyStrata/customizations/patches/context-protection-v1.patch)
 
-After the dry run passes, close Strata and repeat `Apply` without `-DryRun`. Save the deployment ID. The script records the source commit, patch digest, feature selection, original hashes, and timestamp under the installation's `.custom-strata` directory. It verifies the staged payload before replacing resources. An interrupted apply can be recovered through `Restore` with the recorded ID. Apply and restore touch the host and three Harness modules. Your data, model directory, desktop executable, and official updater are outside the replacement set.
+After the dry run passes, close Strata and repeat `Apply` without `-DryRun`. Save the deployment ID. The script records the source commit, patch digest, feature selection, original hashes, and timestamp under the installation's `.custom-strata` directory. It verifies the staged payload before replacing resources. An interrupted apply can be recovered through `Restore` with the recorded ID. Apply and restore touch the host, three Harness modules and, with `Api`, `control/serve/server.py`. That file is this branch's own `terminal/serve/server.py`: the manifest pins the hash of the official one it may replace, so after an update merge the new tag and refresh that hash. Your data, model directory, desktop executable, and official updater are outside the replacement set.
 
 If Windows prevents renaming the host directory, the script makes and verifies a full copy of the original host first. It then replaces the files individually and uses the same deployment record to restore them if interrupted.
 
@@ -51,7 +52,7 @@ If Windows prevents renaming the host directory, the script makes and verifies a
 $env:STRATA_HARNESS_DIR = Join-Path $stage 'harness'
 $env:STRATA_TEST_DETACHABLE_BROWSER = '1'
 node --test app/host/tests/context-protection.test.mjs app/host/tests/agent-host.test.mjs app/host/tests/visual-browser.test.mjs
-./customizations/Test-Deployment.ps1 -OriginalHarness (Join-Path $app 'harness') -StageRoot $stage
+./customizations/Test-Deployment.ps1 -OriginalHarness (Join-Path $app 'harness') -OriginalControl (Join-Path $app 'control') -StageRoot $stage
 ```
 
 The context tests run a real Harness against a scripted model endpoint. They compare the full protected text after compaction and restart. The browser test drives a real Chromium browser over the same connection across mode changes. The deployment tests operate on scratch files. Run the full repository checks before merging. [Repository checks](/N:/Programming/Strata/MyStrata/.github/CONTRIBUTING.md#run-the-whole-check-before-you-merge)

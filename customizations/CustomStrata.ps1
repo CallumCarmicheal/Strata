@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Test','Build','Apply','Restore')][string]$Action,
     [Parameter(Mandatory)][string]$InstallRoot,
-    [ValidateSet('Context','Browser')][string[]]$Feature,
+    [ValidateSet('Context','Browser','Api')][string[]]$Feature,
     [string]$StageRoot,
     [string]$DeploymentId,
     [switch]$DryRun,
@@ -98,6 +98,26 @@ function Check-Harness($Directory) {
     return $states[0]
 }
 
+# A recorded file names its directory in the installation. Records from before the Api feature are Harness files.
+function Get-Target($File, $Base = $install) { Join-Path (Join-Path $Base $(if ($File.root) { $File.root } else { 'harness' })) $File.path }
+# The installer ships these files with LF endings; a Windows checkout has CRLF.
+function Get-SourceBytes($File) {
+    $latin = [Text.Encoding]::Latin1
+    , $latin.GetBytes($latin.GetString([IO.File]::ReadAllBytes((Join-Path $repo $File.source))).Replace("`r`n", "`n"))
+}
+function Check-Api {
+    $states = foreach ($file in $manifest.api.files) {
+        $target = Get-Target $file
+        if (!(Test-Path -LiteralPath $target)) { return 'Target missing' }
+        $digest = Hash $target
+        if ($digest -eq $file.beforeSha256) { 'Compatible' }
+        elseif ($digest -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-SourceBytes $file)))) { 'Already applied' }
+        else { return 'Conflict' }
+    }
+    if (@($states | Select-Object -Unique).Count -ne 1) { return 'Conflict' }
+    return @($states)[0]
+}
+
 $hostPackage = Join-Path $hostDir 'package.json'
 $version = if (Test-Path -LiteralPath $hostPackage) { (Read-Json $hostPackage).version } else { 'unknown' }
 $exe = Join-Path $install 'strata-desktop.exe'
@@ -105,20 +125,22 @@ $harnessStatus = Check-Harness $harness
 $versionStatus = if ($version -eq $manifest.strataVersion -and (Test-Path -LiteralPath $exe)) { 'Compatible' } else { 'Unsupported version' }
 if ($Action -eq 'Test') {
     $browser = if ($versionStatus -eq 'Compatible' -and (Test-Path -LiteralPath (Join-Path $hostDir '.strata-detachable-browser'))) { 'Already applied' } else { $versionStatus }
-    [pscustomobject]@{ StrataVersion = $version; RequiredVersion = $manifest.strataVersion; Browser = $browser; Context = $(if ($versionStatus -eq 'Compatible') { $harnessStatus } else { $versionStatus }); HarnessPatch = $harnessStatus }
+    [pscustomobject]@{ StrataVersion = $version; RequiredVersion = $manifest.strataVersion; Browser = $browser; Context = $(if ($versionStatus -eq 'Compatible') { $harnessStatus } else { $versionStatus }); HarnessPatch = $harnessStatus; Api = $(if ($versionStatus -eq 'Compatible') { Check-Api } else { $versionStatus }) }
     return
 }
 
-if ($Action -in 'Build','Apply' -and !$Feature) { throw 'Select Context, Browser, or both with -Feature.' }
+if ($Action -in 'Build','Apply' -and !$Feature) { throw 'Select Context, Browser, Api, or several with -Feature.' }
 if ($Action -in 'Build','Apply' -and !$StageRoot) { throw 'Supply -StageRoot.' }
 if ($Action -eq 'Build') {
     if (Test-Path -LiteralPath $StageRoot) { throw 'Choose a new stage directory.' }
     if ($Feature -contains 'Context' -and $harnessStatus -ne 'Compatible') { throw "Harness patch: $harnessStatus" }
+    if ($Feature -contains 'Api' -and (Check-Api) -ne 'Compatible') { throw "Server files: $(Check-Api)" }
     $stage = [IO.Path]::GetFullPath($StageRoot)
     if ($stage.StartsWith($install.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Stage outside the Strata installation.' }
     if ($DryRun) { return }
-    $changes = git -C $repo status --porcelain -- app/host customizations
-    if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit the host and customization sources before building a deployable stage.' }
+    $sources = @('app/host', 'customizations') + $(if ($Feature -contains 'Api') { @($manifest.api.files.source) })
+    $changes = git -C $repo status --porcelain -- @sources
+    if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Commit the host, server and customization sources before building a deployable stage.' }
     $commit = git -C $repo rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the source commit.' }
     fnm env --shell powershell | Out-String | Invoke-Expression
@@ -152,7 +174,17 @@ if ($Action -eq 'Build') {
         & git -c core.autocrlf=false -c core.eol=lf -C $stageHarness apply -- $patch
         if ($LASTEXITCODE -ne 0 -or (Check-Harness $stageHarness) -ne 'Already applied') { throw 'Staged dependency patch verification failed.' }
     }
-    Write-Json @{ version = $manifest.strataVersion; commit = $commit; features = $Feature; patchHash = Hash $patch; host = @(Get-TreeHashes $stageHost) } (Join-Path $stage 'build.json')
+    $apiFiles = @()
+    if ($Feature -contains 'Api') {
+        # These files are the repository's own, so the branch is their source and the manifest only pins the official original.
+        $apiFiles = @(foreach ($file in $manifest.api.files) {
+            $staged = Get-Target $file $stage
+            $null = New-Item -Path (Split-Path -Parent $staged) -ItemType Directory -Force
+            [IO.File]::WriteAllBytes($staged, (Get-SourceBytes $file))
+            [pscustomobject]@{ root = $file.root; path = $file.path; beforeSha256 = $file.beforeSha256; afterSha256 = Hash $staged }
+        })
+    }
+    Write-Json @{ version = $manifest.strataVersion; commit = $commit; features = $Feature; patchHash = Hash $patch; host = @(Get-TreeHashes $stageHost); api = $apiFiles } (Join-Path $stage 'build.json')
     return
 }
 
@@ -180,7 +212,7 @@ function Restore-Deployment($Backup, $Journal) {
     foreach ($file in $Journal.files) {
         $saved = Join-Path (Join-Path $Backup 'files') $file.path
         if ((Hash $saved) -ne $file.beforeSha256) { throw "Backup failed verification for $($file.path)." }
-        if ((Hash (Join-Path $harness $file.path)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The current dependency differs from the recorded files: $($file.path)." }
+        if ((Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The current dependency differs from the recorded files: $($file.path)." }
     }
     if ($DryRun) { return }
     if ($Journal.hostInPlace -and $Journal.status -eq 'Applied') {
@@ -188,7 +220,7 @@ function Restore-Deployment($Backup, $Journal) {
         Write-Json $Journal (Join-Path $Backup 'deployment.json')
     }
     foreach ($file in $Journal.files) {
-        $target = Join-Path $harness $file.path
+        $target = Get-Target $file
         if ((Hash $target) -ne $file.beforeSha256) { Replace-File (Join-Path (Join-Path $Backup 'files') $file.path) $target }
     }
     if ($Journal.hostInPlace) {
@@ -198,7 +230,7 @@ function Restore-Deployment($Backup, $Journal) {
         Move-Directory $originalHost $hostDir
     }
     if (!(Check-Tree $hostDir $Journal.beforeHost)) { throw 'Host restoration failed verification.' }
-    foreach ($file in $Journal.files) { if ((Hash (Join-Path $harness $file.path)) -ne $file.beforeSha256) { throw "Restored file failed verification: $($file.path)." } }
+    foreach ($file in $Journal.files) { if ((Hash (Get-Target $file)) -ne $file.beforeSha256) { throw "Restored file failed verification: $($file.path)." } }
     $Journal.status = 'Restored'
     Write-Json $Journal (Join-Path $Backup 'deployment.json')
 }
@@ -224,8 +256,16 @@ if ($Feature -contains 'Context') {
     if ($harnessStatus -notin 'Compatible','Already applied' -or (Check-Harness (Join-Path $stage 'harness')) -ne 'Already applied') { throw "Harness patch verification failed: $harnessStatus" }
     $files = @($manifest.context.files)
 }
-if ((Check-Tree $hostDir $build.host) -and (!$files.Count -or $harnessStatus -eq 'Already applied')) { Write-Output 'Already applied'; return }
-if ($files.Count -and $harnessStatus -ne 'Compatible') { throw 'Restore or finish the existing deployment first.' }
+if ($Feature -contains 'Api') {
+    foreach ($file in $build.api) {
+        if ((Hash (Get-Target $file $stage)) -ne $file.afterSha256) { throw 'The staged server files failed verification.' }
+        if ((Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The installed file differs from the supported version: $($file.path)." }
+    }
+    $files += @($build.api)
+}
+$pending = @($files | Where-Object { (Hash (Get-Target $_)) -ne $_.afterSha256 })
+if ((Check-Tree $hostDir $build.host) -and !$pending.Count) { Write-Output 'Already applied'; return }
+if ($pending.Count -ne $files.Count) { throw 'Restore or finish the existing deployment first.' }
 if (Test-Path -LiteralPath $backupRoot -PathType Container) {
     $active = Get-ChildItem -LiteralPath $backupRoot -Directory | ForEach-Object {
         $record = Join-Path $_.FullName 'deployment.json'
@@ -244,7 +284,7 @@ if (!(Check-Tree $incoming $build.host)) { throw 'Host copy failed verification.
 foreach ($file in $files) {
     $saved = Join-Path (Join-Path $backup 'files') $file.path
     $null = New-Item -Path (Split-Path -Parent $saved) -ItemType Directory -Force
-    Copy-Item -LiteralPath (Join-Path $harness $file.path) -Destination $saved
+    Copy-Item -LiteralPath (Get-Target $file) -Destination $saved
     if ((Hash $saved) -ne $file.beforeSha256) { throw 'Dependency backup failed verification.' }
 }
 $journal = [pscustomobject]@{ version = $version; desktopHash = Hash $exe; commit = $build.commit; patchHash = $build.patchHash; features = $Feature; files = $files; time = (Get-Date).ToUniversalTime().ToString('o'); status = 'Prepared'; beforeHost = @(Get-TreeHashes $hostDir); afterHost = @($build.host); hostInPlace = $false }
@@ -252,7 +292,7 @@ $journalPath = Join-Path $backup 'deployment.json'
 Write-Json $journal $journalPath
 Write-Output "Deployment ID $id"
 try {
-    foreach ($file in $files) { Replace-File (Join-Path (Join-Path $stage 'harness') $file.path) (Join-Path $harness $file.path) }
+    foreach ($file in $files) { Replace-File (Get-Target $file $stage) (Get-Target $file) }
     $originalHost = Join-Path $backup 'host-original'
     try { Move-Directory $hostDir $originalHost }
     catch {
@@ -267,7 +307,7 @@ try {
         Set-HostFiles $incoming $journal.beforeHost $journal.afterHost
     }
     if (!$journal.hostInPlace) { Move-Directory $incoming $hostDir }
-    if (!(Check-Tree $hostDir $journal.afterHost) -or ($files.Count -and (Check-Harness $harness) -ne 'Already applied')) { throw 'Deployed files failed verification.' }
+    if (!(Check-Tree $hostDir $journal.afterHost) -or ($Feature -contains 'Context' -and (Check-Harness $harness) -ne 'Already applied') -or ($files | Where-Object { (Hash (Get-Target $_)) -ne $_.afterSha256 })) { throw 'Deployed files failed verification.' }
     $journal.status = 'Applied'
     Write-Json $journal $journalPath
 } catch {
