@@ -445,8 +445,10 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
   const savedRoot=entry.runDataFolder;
   // Older imports could place their pack inside another tool's model library.
   // Use the app's data folder when that library also holds the source GGUFs.
-  const prepareRoot=savedRoot&&basename(savedRoot).toLowerCase().startsWith('strata')
-    ? savedRoot : ownFilesDataFolder(savedRoot,{gguf_dir:source});
+  const sourceFromRoot=savedRoot?relative(savedRoot,source):null;
+  const containsSource=sourceFromRoot!==null&&!isAbsolute(sourceFromRoot)
+    &&sourceFromRoot!=='..'&&!sourceFromRoot.startsWith(`..${sep}`);
+  const prepareRoot=containsSource&&!basename(savedRoot).toLowerCase().startsWith('strata')?undefined:savedRoot;
   return {...args,family,model,custom_label:label,gguf_dir:source,
     gguf_files:files&&typeof files==='object'&&!Array.isArray(files)?files:undefined,
     data_dir:args.data_dir??prepareRoot};
