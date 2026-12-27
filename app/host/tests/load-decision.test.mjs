@@ -17,7 +17,7 @@ const bundle = async entry => {
   const tmp = mkdtempSync(join(tmpdir(), 'strata-load-decision-'));
   try { writeFileSync(join(tmp, 'mod.mjs'), out.outputFiles[0].text); return await import(pathToFileURL(join(tmp, 'mod.mjs')).href); } finally { rmSync(tmp, { recursive: true, force: true }); }
 };
-const { loadsAsIs, movesToMain, moveNote, movesOnly } = await bundle('./src/lib/load-decision');
+const { loadsAsIs, movesToMain, moveNote, movesOnly, needsSettingsRefresh } = await bundle('./src/lib/load-decision');
 
 /** The installed row of a 0.2.29-shaped Compact as the host builds it from Control's list: context_tokens 131072 (Control reads --max-ctx), K/V int8, pictures on (a vision section / --vision; `images: 'off'` is a config with no picture setting). */
 const installed = (extra = {}) => ({ ready: true, settings_epoch: { stale: false, refresh: false }, context: 131072, images: 'gpu', kv: 'int8', lowRamMode: 'auto', draftLayer: undefined, q4Loop: 'off', ...extra });
@@ -27,6 +27,13 @@ const choices = (extra = {}) => ({ context: 131072, vision: 'yes', kv: 'int8', l
 test('an installed, unchanged Qwen4 Compact just loads (no setup run, no config rewrite, no engine download)', () => {
   assert.equal(loadsAsIs(installed(), choices()), true);
   assert.equal(loadsAsIs(installed({ images: 'off' }), choices({ vision: 'no' })), true, 'a tier prepared without pictures, pictures unticked');
+});
+
+test('an unchanged custom model loads its saved settings across an epoch change', () => {
+  const custom = installed({ custom: true, settings_epoch: { stale: true, refresh: true } });
+  assert.equal(needsSettingsRefresh(custom), false);
+  assert.equal(loadsAsIs(custom, choices()), true);
+  assert.equal(loadsAsIs(custom, choices({ context: 262144 })), false);
 });
 
 test('with no context from Control (the 0.2.30 reading of a --max-ctx config) the same tier took the install: this is what was fixed', () => {

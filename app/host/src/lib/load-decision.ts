@@ -6,6 +6,7 @@
  */
 export interface LoadInstalled {
   ready?: boolean;
+  custom?: boolean;
   settings_epoch?: { refresh?: boolean } | null;
   context?: number | null;
   images?: string | null;
@@ -49,8 +50,13 @@ export function moveNote(installed: LoadInstalled | undefined): string | null {
 export function movesOnly(installed: LoadInstalled | undefined, c: LoadChoices): boolean {
   return movesToMain(installed) && loadsAsIs({ ...installed, move: null }, c);
 }
+/** Custom models keep their saved defaults unless the person changes a preparation setting. */
+export function needsSettingsRefresh(installed: LoadInstalled | undefined): boolean {
+  return installed?.custom !== true && installed?.settings_epoch?.refresh === true;
+}
+
 export function loadsAsIs(installed: LoadInstalled | undefined, c: LoadChoices): boolean {
-  return !!installed?.ready && !installed.settings_epoch?.refresh && !movesToMain(installed) && c.context === installed.context
+  return !!installed?.ready && !needsSettingsRefresh(installed) && !movesToMain(installed) && c.context === installed.context
     && (!c.imagesOffered || c.vision === 'no' || (!!installed.images && installed.images !== 'off') || (c.picturesByLoad && !c.isQ4Selected))
     && (!installed.kv || c.kv === installed.kv || c.kv === c.tunedKv)
     && (c.lowRam === (installed.lowRamMode ?? 'auto') || c.lowRam === c.tunedLowRam)

@@ -105,6 +105,25 @@ test('#10210: a custom build whose run config names its folder only as own_gguf_
  }finally{await f.cleanup();}
 });
 
+test('re-preparing a custom model inside an LM Studio library keeps its source separate from Strata data', async () => {
+ const f = nativeFixture();
+ try {
+  const library = join(f.directory, '.lm-studio');
+  const source = join(library, 'models', 'vendor', 'heretic');
+  mkdirSync(source, { recursive: true });
+  const shard1 = join(source, 'heretic.gguf');
+  writeFileSync(shard1, 'fixture');
+  const model = 'qwen4-35b-a3b-custom-heretic';
+  addCustomQwen(f, model, source, { own_gguf_files: { shard1 },
+   args: ['--max-context', '262144', '--pack', join(library, 'packs', model)] });
+  await f.control.plan({ customModelId: model, context: 262144 });
+  const { arguments: plan } = f.rpcCalls.find(call => call.name === 'strata_install');
+  assert.equal(plan.gguf_dir, source);
+  assert.deepEqual(plan.gguf_files, { shard1 });
+  assert.notEqual(plan.data_dir, library);
+ } finally { await f.cleanup(); }
+});
+
 test('re-preparing a missing custom model leaves the active instance running',async()=>{
  const f=nativeFixture();try{
   const selected='qwen4-35b-a3b-custom-qwen4-custom-compact';

@@ -442,9 +442,14 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
   if(config?.custom!==true||typeof family!=='string'||!family.trim()||typeof model!=='string'||!model.trim()||!label)throw new Error('Choose an installed custom model.');
   if(typeof source!=='string'||!isAbsolute(source)||!existsSync(source))throw new Error(`The original model files for "${label}" are unavailable.`);
   const files=config.own_gguf_files;
+  const savedRoot=entry.runDataFolder;
+  // Older imports could place their pack inside another tool's model library.
+  // Use the app's data folder when that library also holds the source GGUFs.
+  const prepareRoot=savedRoot&&basename(savedRoot).toLowerCase().startsWith('strata')
+    ? savedRoot : ownFilesDataFolder(savedRoot,{gguf_dir:source});
   return {...args,family,model,custom_label:label,gguf_dir:source,
     gguf_files:files&&typeof files==='object'&&!Array.isArray(files)?files:undefined,
-    data_dir:entry.runDataFolder??args.data_dir};
+    data_dir:args.data_dir??prepareRoot};
  }
  async function plan(args){await refresh();if(!snapshot.available)throw new Error(snapshot.error);args=await controlDrafter(customModelArgs(args));const result=await tool('strata_install',installArgs(args,false));
   if(args.customModelId&&result.plan?.run_id&&result.plan.run_id!==args.customModelId)throw new Error('The saved model files no longer match the selected custom model.');
