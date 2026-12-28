@@ -88,7 +88,8 @@ function withoutVisionFlag(args) {
 /* What the load says when the server had to start the normal layer split because the all-cards split engine would not come up (the engine's own reason stays in its log). */
 const SPLIT_FELL_BACK='The all-cards split engine could not start, so the normal layer split runs.';
 const safeId=value=>typeof value==='string'&&/^[a-z0-9](?:[a-z0-9_-]|\.(?!\.)){0,79}$/i.test(value);   /* a dot inside the name: deepseek-v4.1-flash-ist-das-2.00bpw */
-const busy=requests=>requests.some(r=>['queued','generating'].includes(r.state));
+const activeRequest=r=>['queued','generating'].includes(r.state);
+const busy=requests=>requests.some(activeRequest);
 function readJson(path,fallback={}){try{return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}catch{return fallback;}}
 
 /* Saved combined KV for the ordinary Flash-Next families, not an observed engine precision. */
@@ -131,7 +132,7 @@ export function markLocalFilesOnDisk(catalog,folder){
 
 /** The plain words for "no usable engine": the model still downloads, but loading needs the engine (owner decision 2026-10-18). */
 export const ENGINE_NOT_RECOGNISED='Strata didn’t recognise an engine for this computer. The model is downloaded, but it can’t run until the right engine is installed. Open Settings → About.';
-export function createNativeControl({directory,requests=()=>[],changed=()=>{},spawnProcess=spawn,fetcher=fetch,modelsDirectory,nativeDataDirectory=value=>value,beforeUpdate=async()=>{},afterUpdate=async()=>{},beforeLoad=async()=>{},hardwareProbe=()=>[],control=null,ready=null,appUpdater=null,apiKey=()=>null,lockWaitMs=60000,lockPollMs=2000,connectWaitMs=8000,mcpIdleMs=Number(process.env.STRATA_MCP_IDLE_MS??60000),statfsImpl=statfsSync,defaultRepo=process.env.STRATA_NATIVE_REPO??resolve(ROOT,'../../Strata')}={}){
+export function createNativeControl({directory,requests=()=>[],cancelRequest=()=>{},changed=()=>{},spawnProcess=spawn,fetcher=fetch,modelsDirectory,nativeDataDirectory=value=>value,beforeUpdate=async()=>{},afterUpdate=async()=>{},beforeLoad=async()=>{},hardwareProbe=()=>[],control=null,ready=null,appUpdater=null,apiKey=()=>null,lockWaitMs=60000,lockPollMs=2000,connectWaitMs=8000,mcpIdleMs=Number(process.env.STRATA_MCP_IDLE_MS??60000),statfsImpl=statfsSync,defaultRepo=process.env.STRATA_NATIVE_REPO??resolve(ROOT,'../../Strata')}={}){
  mkdirSync(directory,{recursive:true});
  const settingsPath=join(directory,'native-host.json');
  let preferences=readJson(settingsPath,{repo:defaultRepo});
@@ -271,7 +272,7 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
  /* QAGUI 0213: until Control has answered once, the state says it is still being asked (`checking`), not that nothing is installed. A failed read during Control's start is read again after a few seconds instead of standing for 45 s; after READ_TRIES failures the answer is final and the error shows. */
  let everRead=false,failedReads=0;const READ_TRIES=4,RETRY_MS=3000;
  let snapshot={available:false,repo:preferences.repo,summary:'Connect a local Strata installation.',catalog:null,installed:null,hardware:null,error:null};
- const instances=new Map(),processes=new Map(),jobs=new Map(),logs=[];
+ const instances=new Map(),processes=new Map(),jobs=new Map(),unloads=new Map(),logs=[];
  const savedJobs=readJson(join(directory,'native-jobs.json'),[]);/* An app update ends the app on purpose: the installer replaces it and starts it again. The job that asked for it was saved as running together with the app version it started from (appUpdateFrom); a start that finds a different version knows the update finished, instead of calling it an interrupted operation. */
  const thisAppVersion=()=>process.env.STRATA_APP_VERSION||null;
  /* The job that started an app update is still 'running' when the app ends for the installer; an older host's close() saved it as 'cancelled' (the app update ends the host the normal way on Linux): with appUpdateFrom set, that is the same record (APP-LIN 0.2.14). */
@@ -574,7 +575,41 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
   return {summary:'The model is ready on the faster engine. Load it from Models.'};}
  function terminate(proc,signal='SIGTERM'){if(!proc)return;if(process.platform!=='win32'&&proc.pid){try{process.kill(-proc.pid,signal);return;}catch{}}proc.kill(signal);}
  async function stopProcess(proc){if(!proc||proc.exitCode!=null)return;await new Promise(resolve=>{const timeout=setTimeout(()=>{terminate(proc,'SIGKILL');resolve();},8000);proc.once('exit',()=>{clearTimeout(timeout);resolve();});terminate(proc);});}
- async function unload(id,force=false){const instance=instances.get(id);if(!instance)throw new Error('This model is no longer loaded.');if(!force&&[...jobs.values()].some(j=>j.kind==='benchmark'&&j.state==='running'&&j.instanceId===id))throw new Error('Stop the benchmark before unloading this model.');if(!force&&busy(requests().filter(r=>r.instanceId===id)))throw new Error('Finish or cancel this model’s requests first.');instance.status='unloading';if(instance.profile){try{await control.stop(instance.profile);}catch(error){if(!force){instance.status='error';instance.error=error.message;emit();throw error;}}}else await stopProcess(processes.get(id));processes.delete(id);instances.delete(id);if(![...instances.values()].some(i=>i.status==='ready')&&timer){clearInterval(timer);timer=null;}try{unlinkSync(instance.configPath);}catch{}if(defaultId===id)defaultId=instances.keys().next().value??null;emit();return state();}
+ async function unload(id,{cancelActive=false,bestEffort=false}={}){
+  if(unloads.has(id))return unloads.get(id);
+  const instance=instances.get(id);
+  if(!instance)throw new Error('This model is no longer loaded.');
+  const activeRequests=requests().filter(r=>r.instanceId===id&&activeRequest(r));
+  if(!bestEffort&&!cancelActive){
+   if([...jobs.values()].some(j=>j.kind==='benchmark'&&j.state==='running'&&j.instanceId===id))throw new Error('Stop the benchmark before unloading this model.');
+   if(activeRequests.length)throw new Error('Finish or cancel this model’s requests first.');
+  }
+  instance.status='unloading';
+  const stopped=Promise.resolve().then(async()=>{
+   try{
+    if(cancelActive){
+     for(const request of activeRequests){
+      if(request.cancellable)try{cancelRequest(request.id);}catch{/* The engine stop also closes any request that could not be cancelled here. */}
+     }
+     for(const job of jobs.values())if(job.kind==='benchmark'&&job.state==='running'&&job.instanceId===id)await cancel(job.id);
+    }
+    if(instance.profile)await control.stop(instance.profile);
+    else await stopProcess(processes.get(id));
+   }catch(error){
+    if(!bestEffort){instance.status='error';instance.error=error.message;emit();throw error;}
+   }
+   processes.delete(id);
+   instances.delete(id);
+   if(![...instances.values()].some(i=>i.status==='ready')&&timer){clearInterval(timer);timer=null;}
+   try{unlinkSync(instance.configPath);}catch{}
+   if(defaultId===id)defaultId=instances.keys().next().value??null;
+   emit();
+   return state();
+  }).finally(()=>unloads.delete(id));
+  unloads.set(id,stopped);
+  emit();
+  return stopped;
+ }
  /* Delete a downloaded model: stop it first, then the installer removes the model's own files and its run config and keeps
     whatever another installed model still uses (shared MTP draft, shared PLE shard). */
  /* "Reset this model's settings" (A9): Control's strata_reset_model puts the run config back to the current defaults and keeps the files. The plan text (what goes, what stays)
@@ -1196,7 +1231,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
  function resolveInstance(id){const aliases=[...instances.values()].filter(i=>i.aliases?.includes(id));if(aliases.length>1&&!instances.has(id)&&![...instances.values()].some(i=>i.apiModelId===id))throw new Error('This alias matches more than one instance. Choose its exact model ID.');const i=instances.get(id)??[...instances.values()].find(i=>i.apiModelId===id)??aliases[0]??(!id&&instances.size===1?[...instances.values()][0]:undefined);if(!i)throw new Error('Choose a loaded model ID.');if(i.status!=='ready')throw new Error('This model is not ready.');return i;}
  /* FIX-APP A7: a model whose load FAILED stays listed in state error (its engine process is gone or was stopped), and it made both Settings -> Updates jobs refuse with "Unload native models before changing engine files."
     for the person who went there to fix the failure. An instance in error holds no engine file open: it is unloaded here, so the update goes on. A model that is loading, ready or unloading still refuses. */
- async function dropFailedInstances(){for(const [id,instance] of [...instances]){if(instance.status!=='error')continue;try{await unload(id,true);}catch{instances.delete(id);processes.delete(id);}}}
+ async function dropFailedInstances(){for(const [id,instance] of [...instances]){if(instance.status!=='error')continue;try{await unload(id,{bestEffort:true});}catch{instances.delete(id);processes.delete(id);}}}
  /* "Update Strata" pauses the agent first (beforeUpdate), because an app install ends the app. Most updates end without one (a Control-only release, "already up to date", a failed or cancelled
     job), and this app keeps running: the agent works again at once (afterUpdate), instead of staying paused until the next start (#7099). Only a finished app install (appInstalledFor) keeps the pause. */
  const appInstalledFor=new Set();
@@ -1243,7 +1278,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
    let unloaded=false;
    try{
     if(typeof args.pauseAgentsOnce==='function')await args.pauseAgentsOnce();
-    if(instances.size){unloaded=true;for(const id of [...instances.keys()])await unload(id,true);}
+    if(instances.size){unloaded=true;for(const id of [...instances.keys()])await unload(id,{bestEffort:true});}
     await execute('git',['pull','--ff-only'],folder);
     const {command,args:prefix}=python();
     await new Promise((resolve,reject)=>{const proc=spawnProcess(command,[...prefix,join(folder,'setup.py'),'--update'],{cwd:folder,windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe'],env:{...process.env,PYTHONUNBUFFERED:'1',PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8'}});job.process=proc;for(const stream of [proc.stdout,proc.stderr])stream.on('data',chunk=>{chunk.toString().split('\n').filter(Boolean).forEach(line=>append(job.id,line));job.summary=chunk.toString().trim().slice(-500);emit();});proc.on('error',reject);proc.on('exit',code=>{delete job.process;code===0?resolve():reject(new Error(`Operation stopped (exit ${code}). Open diagnostics for details.`));});});
@@ -1363,7 +1398,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
    let unloaded=false;
    try{
     if(typeof args.pauseAgentsOnce==='function')await args.pauseAgentsOnce();
-    if(instances.size){unloaded=true;for(const id of [...instances.keys()])await unload(id,true);}
+    if(instances.size){unloaded=true;for(const id of [...instances.keys()])await unload(id,{bestEffort:true});}
     /* The app update is already downloaded and verified here (appUpdater.download above). The Control step and the forced engine step come BEFORE the installer, and until now
        a failure in either (the update lock, a Control archive that does not unpack, an engine whose test start fails) ended the whole job: the downloaded app update was dropped,
        the card offered it again, and the same failure came back on every press ("it starts loading, stops, and does it again", 0.2.26 -> 0.2.27 reports). With an app update
@@ -1451,7 +1486,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
     else if(!controlChanged){notes.length=0;notes.push(unavailable?APP_UPDATER_NOT_READY:APP_CHECK_FAILED);}
    }
    if(!checkProblem)updateLog(`app check: ${verdict.available?`version ${verdict.version} is available`:'no newer app version'}`);
-   if(verdict.available){if(instances.size){for(const id of [...instances.keys()])await unload(id,true);}job.appUpdateFrom=thisAppVersion();job.appUpdateTo=verdict.version??null;emit();updateLog(`app update to ${verdict.version??'?'} starting; the installer will end this app`);await appUpdater.install({signal:job.abort.signal,onProgress:p=>{if(p.total){job.summary=`Downloading the app update: ${Math.round(100*p.downloaded/p.total)}%`;job.result={install:{step:job.summary,download:{file:'Strata app',percent:Math.round(100*p.downloaded/p.total)}}};emit();}}});appInstalledFor.add(job.id);if(notes[0]===CONTROL_UPDATED)notes[0]='Strata is updated.';notes.push('The app update is installed. Strata will restart.');}
+   if(verdict.available){if(instances.size){for(const id of [...instances.keys()])await unload(id,{bestEffort:true});}job.appUpdateFrom=thisAppVersion();job.appUpdateTo=verdict.version??null;emit();updateLog(`app update to ${verdict.version??'?'} starting; the installer will end this app`);await appUpdater.install({signal:job.abort.signal,onProgress:p=>{if(p.total){job.summary=`Downloading the app update: ${Math.round(100*p.downloaded/p.total)}%`;job.result={install:{step:job.summary,download:{file:'Strata app',percent:Math.round(100*p.downloaded/p.total)}}};emit();}}});appInstalledFor.add(job.id);if(notes[0]===CONTROL_UPDATED)notes[0]='Strata is updated.';notes.push('The app update is installed. Strata will restart.');}
   }
   return {summary:notes.filter(Boolean).join(' '),result:done};
  }
@@ -1673,7 +1708,7 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
   /* What a job started with a signal ends first. The drafter and the picture reader are fetched (and packed, for minutes) by a Control program under the job's engineAbort / abort: only job.abort was
      aborted here, so a quit during "Prepare and load" at that step left the drafter download running and writing (0.2.16 retest, p1004: the disk fell to 13 GB free after the app had stopped). */
   for(const job of jobs.values()){job.abort?.abort();job.engineAbort?.abort();}
-  const installing=packaged&&(installStart||[...jobs.values()].some(j=>j.kind==='install'&&j.state==='running'));if(installing)await stopInstallForQuit();const operations=[];for(const job of jobs.values()){job.abort?.abort();if(job.process)operations.push(stopProcess(job.process));if(job.state==='running'&&!(job.kind==='update-strata'&&typeof job.appUpdateFrom==='string'))job.state='cancelled';}/* (an app update ends the app on purpose: its job stays running, so the next start can say it finished) */await Promise.all(operations);await Promise.all([...instances.keys()].map(id=>unload(id,true).catch(()=>{})));
+  const installing=packaged&&(installStart||[...jobs.values()].some(j=>j.kind==='install'&&j.state==='running'));if(installing)await stopInstallForQuit();const operations=[];for(const job of jobs.values()){job.abort?.abort();if(job.process)operations.push(stopProcess(job.process));if(job.state==='running'&&!(job.kind==='update-strata'&&typeof job.appUpdateFrom==='string'))job.state='cancelled';}/* (an app update ends the app on purpose: its job stays running, so the next start can say it finished) */await Promise.all(operations);await Promise.all([...instances.keys()].map(id=>unload(id,{bestEffort:true}).catch(()=>{})));
   /* Whatever Control program of this host is still running now (a fetch nobody holds a signal for) ends with the app. */
   if(typeof control?.killChildren==='function')await control.killChildren().catch(()=>{});
   jobStore.close();disconnect();}

@@ -20,6 +20,33 @@ test('native save preserves unknown fields, credentials and a backup; null resto
  assert.equal(f.control.settings('iq2_xs').mcp.files.env.TOKEN,'••••••••');
  }finally{await f.cleanup();}
 });
+test('explicit unload cancels this model’s active requests and stops it without waiting for clients', async () => {
+ const cancelled = [];
+ const f = nativeFixture({ cancelRequest: id => cancelled.push(id) });
+ try {
+  await f.control.refresh(true);
+  async function load(model, gpu) {
+   const job = await finishJob(f.control, f.control.operation('load', { model, gpus: [gpu], multiple: true }).id);
+   assert.equal(job.state, 'done', job.error);
+   return job.result.instanceId;
+  }
+  const target = await load('iq2_xs', 0);
+  const other = await load('iq3_s', 1);
+  f.requests.push(
+   { id: 'queued', instanceId: target, state: 'queued', cancellable: true },
+   { id: 'running', instanceId: target, state: 'generating', cancellable: true },
+   { id: 'completed', instanceId: target, state: 'done', cancellable: true },
+   { id: 'other', instanceId: other, state: 'generating', cancellable: true },
+  );
+  await assert.rejects(f.control.unload(target), /Finish or cancel/);
+  const first = f.control.unload(target, { cancelActive: true });
+  assert.throws(() => f.control.resolveInstance(target), /not ready/);
+  const second = f.control.unload(target, { cancelActive: true });
+  await Promise.all([first, second]);
+  assert.deepEqual(cancelled, ['queued', 'running']);
+  assert.deepEqual(f.control.state().instances.map(i => i.id), [other]);
+ } finally { await f.cleanup(); }
+});
 test('benchmarks retain reported rates and cancellation aborts measurement',async()=>{
  const f=nativeFixture();try{await f.control.refresh();const loaded=await finishJob(f.control,f.control.operation('load',{model:'iq2_xs'}).id);assert.equal(loaded.state,'done');const measured=await finishJob(f.control,f.control.operation('benchmark',{instanceId:loaded.result.instanceId}).id);assert.equal(measured.result.outputTps,41);assert.equal(measured.result.promptTps,1000);assert.equal(f.control.benchmarkReport().source,'engine');
  f.setBenchmarkWait(true);const job=f.control.operation('benchmark',{instanceId:loaded.result.instanceId});await new Promise(r=>setTimeout(r,10));await f.control.cancel(job.id);assert.equal(f.control.state().jobs.find(j=>j.id===job.id).state,'cancelled');assert.equal(f.control.benchmarkReport().outputTps,41);
