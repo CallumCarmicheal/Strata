@@ -57,7 +57,7 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const manual = useStore(s => s.setup?.choices?.onboarding?.manual ?? false);
     const [expert, setExpert] = useKept('models.expert', manual), [multiple, setMultiple] = useKept('models.multiple', false), [roles, setRoles] = useKept<Roles | null>('models.roles', null), [kv, setKv] = useKept('models.kv', 'int8'), [lowRam, setLowRam] = useKept('models.lowRam', 'auto'), [split, setSplit] = useKept('models.split', 'auto');
     const [resourceProfileAny, setResourceProfileAny] = useKept<'work' | 'performance'>('models.profile', 'work'), [nemoProfile, setNemoProfile] = useKept<'work' | 'performance'>('models.profile.nemochonk', 'performance');
-    const [vramTargetEdit, setVramTargetEdit] = useState<{ model: string; text: string } | null>(null);
+    const [vramTargetEdit, setVramTargetEdit] = useState<{ model: string; text: string; enabled: boolean } | null>(null);
     // Keep both Drafting controls alive as long as the applied settings signature.
     const [drafting, setDrafting] = useKept('models.drafting', 'auto'), [lingMtp, setLingMtp] = useKept('models.lingMtp', 'auto');
     // #8350: Loop (Qwen4) and the Ling expert skip are kept the same way, or leaving Models and coming back showed Loop Off again.
@@ -171,10 +171,16 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const vramTargetLimit = isQ4Selected && isQwen4GgufBuild(selectedSize?.model) && targetCard && !targetCard.uma && !(Number(targetCard.unified_gb) > 0) &&
         (engineVendor === 'nvidia' || targetCard.vendor === 'nvidia') ? targetCard.vram_gb : 0;
     const savedVramTarget = loadedSelected ? loadedSelected.vramTargetGiB ?? null : installed?.vramTargetGiB ?? null;
-    const vramTargetText = vramTargetEdit?.model === selectedSize?.id ? vramTargetEdit?.text ?? '' : String(savedVramTarget ?? '');
-    const vramTargetGiB = vramTargetText === '' ? null : Number(vramTargetText);
+    const targetEdit = vramTargetEdit?.model === selectedSize?.id ? vramTargetEdit : null;
+    const vramTargetText = targetEdit?.text ?? String(savedVramTarget ?? '');
+    const usesVramTarget = vramTargetLimit > 0 && (targetEdit?.enabled ?? (savedVramTarget !== null));
+    const vramTargetGiB = usesVramTarget && vramTargetText !== '' ? Number(vramTargetText) : null;
     const vramTargetChanged = vramTargetLimit > 0 && vramTargetGiB !== savedVramTarget;
-    const vramTargetInvalid = vramTargetLimit > 0 && vramTargetGiB !== null && (!Number.isFinite(vramTargetGiB) || vramTargetGiB < 1 || vramTargetGiB > vramTargetLimit);
+    const vramTargetInvalid = usesVramTarget && (vramTargetGiB === null || !Number.isFinite(vramTargetGiB) || vramTargetGiB < 1 || vramTargetGiB > vramTargetLimit);
+    const pickResourceProfile = (profile: 'work' | 'performance') => {
+        setResourceProfile(profile);
+        if (selectedSize && vramTargetLimit > 0) setVramTargetEdit({ model: selectedSize.id, text: vramTargetText, enabled: false });
+    };
     const chosenCards = cardsGpus;
     const fitHardware = { ram_gb: pcRam ? Math.max(0, pcRam - keptRam) : pcRam, vram_gb: Math.max(0, (roleCards.length > 1 ? vramOn(effectiveRoles, roleCards) : pcVram) - keptVramOn(chosenCards)) };
     // The fit label's own figures (strata_control/fit_label.py): a unified-memory chip counts only its carve-out beside the RAM (lib/native-fit.ts cardRoomGb).
@@ -335,18 +341,34 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
        <div className="native-choice__col"><span className="native-choice__label">{tr("Conversation context")}</span><Select ariaLabel={tr("Conversation context")} value={String(context)} options={contextChoices(contextList, context).map(n => ({ value: String(n), label: n >= 1048576 && n % 1048576 === 0 ? `${n / 1048576}M` : n % 1024 === 0 ? `${n / 1024}K` : `${n.toLocaleString()} tokens` }))} onChange={n => { setContextPicked(true); setContext(Number(n)); }}/></div>
        {tr(isNemoSelected && selectedSize?.nemochonk?.drafting_words ? <p className="small muted native-vision-note" role="status">{tr(selectedSize.nemochonk.drafting_words)}</p> : null)}{tr(!draftingChoices && draftLayerShown ? <div className="native-choice__col"><span className="native-choice__label">{tr("Drafting")}</span><Select ariaLabel={tr("Drafting")} value={draftLayerValue} disabled={!!active || draftLayerLocked} options={draftLayerChoices.map(v => ({ value: v, label: loadedSelected?.drafterMissing?.kind === v && v === 'dflash2' ? tr("{0} (download {1} GB)", [tr(draftLayerWords[v]), String(loadedSelected.drafterMissing.gb ?? '')]) : tr(draftLayerWords[v]), ...(v === 'dflash2' && q4Dflash2Note ? { disabled: true, title: q4Dflash2Note } : v === 'dflash2' && q4Dflash2Hint ? { title: q4Dflash2Hint } : {}) }))} onChange={v => setLingMtp(String(v))}/>{tr(q4Dflash2Note ? <span className="small muted native-drafting-note">{tr(q4Dflash2Note)}</span> : q4Dflash2Hint && draftLayerValue === 'dflash2' ? <span className="small muted native-drafting-note">{tr(q4Dflash2Hint)}</span> : null)}</div> : null)}
        {tr(draftingChoices ? <div className="native-choice__col"><span className="native-choice__label">{tr("Drafting")}</span><Select ariaLabel={tr("Drafting")} value={drafting} disabled={!!active} options={draftingChoices.map(v => ({ value: v, label: loadedSelected?.drafterMissing?.kind === v && (v === 'mtp' || v === 'dflash2') ? tr("{0} (download {1} GB)", [tr(draftingWords[v]), String(loadedSelected.drafterMissing.gb ?? '')]) : tr(draftingWords[v]) }))} onChange={v => setDrafting(String(v))}/></div> : null)}
-       {tr(!isHy4Selected || isLingSelected || isQ4Selected ? <div className="native-choice__col"><span className="native-choice__label">{tr("Computer use")}</span><div className="native-resource-choice"><button aria-pressed={resourceProfile === 'work'} data-selected={resourceProfile === 'work'} onClick={() => setResourceProfile('work')}><Icon name="computer" size={20}/><span><strong>{tr("Leave room for my work")}</strong><small>{tr(isQ4Selected || isNemoSelected ? qwen4RamReserveHint("work") : "Keeps 5-8 GB of memory free for other programs.")}</small></span>{tr(resourceProfile === 'work' ? <Icon name="check" size={15}/> : null)}</button><button aria-pressed={resourceProfile === 'performance'} data-selected={resourceProfile === 'performance'} onClick={() => setResourceProfile('performance')}><Icon name="bolt" size={20}/><span><strong>{tr("Full performance")}</strong><small>{tr(isQ4Selected || isNemoSelected ? qwen4RamReserveHint("performance") : "Give Strata priority")}</small></span>{tr(resourceProfile === 'performance' ? <Icon name="check" size={15}/> : null)}</button></div></div> : null)}
+       {tr(!isHy4Selected || isLingSelected || isQ4Selected ? <div className="native-choice__col">
+         <span className="native-choice__label">{tr("Computer use")}</span>
+         <div className="native-resource-choice" role="group" aria-label={tr("Computer use")}>
+           <button aria-pressed={!usesVramTarget && resourceProfile === 'work'} data-selected={!usesVramTarget && resourceProfile === 'work'} onClick={() => pickResourceProfile('work')}>
+             <Icon name="computer" size={20}/><span><strong>{tr("Leave room for my work")}</strong><small>{tr(isQ4Selected || isNemoSelected ? qwen4RamReserveHint("work") : "Keeps 5-8 GB of memory free for other programs.")}</small></span>
+           </button>
+           <button aria-pressed={!usesVramTarget && resourceProfile === 'performance'} data-selected={!usesVramTarget && resourceProfile === 'performance'} onClick={() => pickResourceProfile('performance')}>
+             <Icon name="bolt" size={20}/><span><strong>{tr("Full performance")}</strong><small>{tr(isQ4Selected || isNemoSelected ? qwen4RamReserveHint("performance") : "Give Strata priority")}</small></span>
+           </button>
+           {selectedSize && vramTargetLimit > 0 ? <button aria-pressed={usesVramTarget} data-selected={usesVramTarget}
+             onClick={() => setVramTargetEdit({ model: selectedSize.id, text: vramTargetText, enabled: true })}>
+             <strong>{tr("Max VRAM target")}</strong>
+           </button> : null}
+         </div>
+       </div> : null)}
       </div>
-      {selectedSize && vramTargetLimit > 0 ? <div className="native-vram-target">
-        <label className="native-choice__label" htmlFor="native-vram-target">{tr("Maximum VRAM target (GiB)")}</label>
-        <input id="native-vram-target" className="st-input" type="number" inputMode="decimal" min={1} max={vramTargetLimit} step="any"
-            value={vramTargetText} placeholder={tr("Automatic")} disabled={pending || !!active}
-            aria-invalid={vramTargetInvalid || undefined} aria-describedby="native-vram-target-hint"
-            onChange={event => setVramTargetEdit({ model: selectedSize.id, text: event.target.value })}/>
-        <small id="native-vram-target-hint" className="muted">{vramTargetInvalid
-            ? tr("Enter a target between 1 and {0} GiB.", [vramTargetLimit])
-            : tr("Applies at model load. Leave blank for the saved engine settings. Actual usage can vary.")}</small>
-        {loadedSelected && vramTargetChanged ? <Btn size="sm" disabled={pending || !!active || vramTargetInvalid} onClick={() => void load()}>{tr("Reload with VRAM target")}</Btn> : null}
+      {selectedSize && (usesVramTarget || (loadedSelected && vramTargetChanged)) ? <div className="native-vram-target">
+        {usesVramTarget ? <>
+          <label className="native-choice__label" htmlFor="native-vram-target">{tr("Target (GiB)")}</label>
+          <input id="native-vram-target" className="st-input" type="number" inputMode="decimal" min={1} max={vramTargetLimit} step="any"
+              value={vramTargetText} disabled={pending || !!active}
+              aria-invalid={(vramTargetInvalid && vramTargetText !== '') || undefined} aria-describedby="native-vram-target-hint"
+              onChange={event => setVramTargetEdit({ model: selectedSize.id, text: event.target.value, enabled: true })}/>
+          <small id="native-vram-target-hint" className="muted">{vramTargetInvalid
+              ? tr("Enter a target between 1 and {0} GiB.", [vramTargetLimit])
+              : tr("Applies at model load. Actual VRAM usage can vary.")}</small>
+        </> : null}
+        {loadedSelected && vramTargetChanged ? <Btn size="sm" disabled={pending || !!active || vramTargetInvalid} onClick={() => void load()}>{tr("Reload model")}</Btn> : null}
       </div> : null}
       {tr(q4 ? <Qwen4Plan selectedModel={selectedSize?.model} q4={q4} loop={q4Loop} onLoop={setQ4Loop} loopOffered={q4Own} pleOptions={q4PleOptions} ple={q4Ple} onPle={setQ4Ple} pleBaseGb={selectedSize?.files_on_disk ? selectedSize?.remaining_download_gb ?? null : selectedSize?.download_gb ?? null} disabled={!!active}/> : null)}
       {tr(loadedSelected?.drafterOffer ? <div className="native-drafter-offer" role="status"><span>{tr(loadedSelected.drafterOffer.kind === 'dflash2' ? "Download the DFlash2 drafter ({0} GB) for faster replies" : "Download the draft layer ({0} GB) for faster replies", [String(loadedSelected.drafterOffer.gb ?? '')])}</span><Btn variant="primary" disabled={pending || !!active} onClick={() => perform(async () => { const r = await nativeAction<NativeJob>('operations', { kind: 'drafter', args: { model: selectedSize!.id } }); setJobId(r.id); })}>{tr("Download")}</Btn><Btn disabled={pending} onClick={() => perform(async () => { await nativeAction('operations', { kind: 'drafter-decline', args: { model: selectedSize!.id } }); })}>{tr("Not now")}</Btn></div> : null)}
