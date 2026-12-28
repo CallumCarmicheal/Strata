@@ -59,6 +59,36 @@ test('a custom CUDA Qwen4 GGUF exposes concurrency and carries four slots into S
   } finally { await f.native.close(); f.cleanup(); }
 });
 
+test('a Qwen4 VRAM target budgets the launch and preserves the saved engine flags', async () => {
+  const model = 'qwen4-35b-a3b-custom-heretic';
+  const user_args = ['--expert-cache', '4000', '--vram-reserve-mib', '1536'];
+  const f = fixture({ exe: 'component:strata-q4-lite', arch: 'qwen4exp_q4_lite', model_name: model,
+    backend: 'cuda', gpu: 0, parallel: 4, vram_reserve_mib: 1536, user_args },
+    { model, gpus: [{ index: 0, vram_gb: 24, vendor: 'nvidia' }] });
+  try {
+    const gguf = `${f.path}.gguf`;
+    writeFileSync(gguf, 'fixture');
+    const args = ['--native', gguf, '--max-context', '262144', ...user_args];
+    f.write({ ...f.read(), args, args_written: args });
+    await f.native.refresh(true);
+    const capped = await load(f, { model, resourceProfile: 'work', vramTargetGiB: 16 });
+    assert.equal(reserveOf(capped.args), '8192');
+    assert.equal(capped.args[capped.args.indexOf('--expert-cache') + 1], 'auto');
+    assert.equal(capped.args[capped.args.indexOf('--max-context') + 1], '262144');
+    assert.equal(f.read().ui_vram_target_gib, 16);
+    assert.deepEqual(f.read().user_args, user_args);
+    const saved = await load(f, { model, resourceProfile: 'work' });
+    assert.equal(reserveOf(saved.args), '8192');
+    const invalid = await finish(f.native, f.native.operation('load', { model, vramTargetGiB: 25 }).id);
+    assert.equal(invalid.state, 'error');
+    assert.match(invalid.error, /1 to 24 GiB/);
+    const uncapped = await load(f, { model, resourceProfile: 'work', vramTargetGiB: null });
+    assert.equal(reserveOf(uncapped.args), '1536');
+    assert.equal(uncapped.args[uncapped.args.indexOf('--expert-cache') + 1], '4000');
+    assert.equal(f.read().ui_vram_target_gib, null);
+  } finally { await f.native.close(); f.cleanup(); }
+});
+
 test('the rule: groups, merge and capture', () => {
   assert.deepEqual(groups(['--a', '1', '--b', '--c', 'x', 'y']), [['--a', '1'], ['--b'], ['--c', 'x', 'y']]);
   assert.deepEqual(merge(['--a', '1', '--b', '2'], ['--a', '9']), ['--b', '2', '--a', '9']);
