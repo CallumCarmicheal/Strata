@@ -9,7 +9,7 @@
 <p align="center">Chat, code and work with images, locally.</p>
 
 <p align="center">
-  <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
+  <a href="#crc-fork">CRC fork</a> · <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
   <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
   <a href="#help">Help</a> · <a href="#support-strata">Support</a>
 </p>
@@ -24,6 +24,18 @@
 <p align="center"><sub><b>English</b> · <a href="docs/lang/README.zh-CN.md">简体中文</a> · <a href="docs/lang/README.ja.md">日本語</a> · <a href="docs/lang/README.de.md">Deutsch</a> · <a href="docs/lang/README.fr.md">Français</a> · <a href="docs/lang/README.es.md">Español</a> · <a href="docs/lang/README.pt-BR.md">Português</a> · <a href="docs/lang/README.pl.md">Polski</a></sub></p>
 
 **Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
+
+## CRC fork
+
+The `crc` branch adds Windows desktop and local API features on top of Strata `v0.2.44`. Custom desktop builds display `v0.2.44-crc`.
+
+- **Native MP4 input for Qwen4 GGUF on NVIDIA.** A custom headless server accepts inline base64 MP4 as a `video_url` part on `POST /v1/chat/completions`. The GPU vision reader encodes temporal frame pairs with timestamps. The API accepts up to two clips per request, each up to 16 MiB and 16 seconds, and samples at two frames per second. It reads the video track. [Headless build and API setup](customizations/README.md#native-mp4-for-a-headless-qwen4-api)
+- **Concurrent Qwen4 requests and live VRAM targets.** Supported CUDA GGUF models have configurable request slots, each with its own context limit. Set a maximum VRAM target at load, then resize the expert cache while idle. New requests wait during a resize. Windows CUDA retries a smaller cache if the first allocation exceeds its VRAM budget.
+- **Protected messages and compaction history.** Pin messages from the composer, with `/nocompact`, or from an existing chat. Review protected messages and see which parts of the conversation were summarized.
+- **Desktop controls.** Open the visual browser in its own window while keeping the embedded preview live. Inspect memory use, choose read-only file access, and unload a model even when clients have active requests.
+- **API and custom model fixes.** The model server reports prompt progress per request slot and advertises when reasoning can be disabled. The desktop app can reuse prepared custom GGUF files from your existing library.
+
+[Build, deployment, and rollback guide](customizations/README.md)
 
 ## Models
 
