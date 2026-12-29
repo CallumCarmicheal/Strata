@@ -5665,6 +5665,8 @@ class Service:
         self.queue_timeout_s: float | None = None
         self.admission_reserved = 0
         self.admission_rejected = 0
+        self.vram_resizing = False
+        self.vram_waiting = 0
         self.queue_timeouts = 0
         self.client_disconnect_cancels = 0
         self.draining = False
@@ -5888,7 +5890,20 @@ class Service:
 
     def reserve_inference(self) -> bool | None:
         """Reserve one bounded HTTP inference call before response headers are written."""
-        with self.status_lock:
+        with self.admission_changed:
+            if self.vram_resizing and not self.draining:
+                queue_limit = 64 if self.max_queue is None else self.max_queue
+                if self.vram_waiting >= queue_limit:
+                    self.admission_rejected += 1
+                    return False
+                self.vram_waiting += 1
+                try:
+                    timeout = self.vram_wait_s if self.queue_timeout_s is None else min(self.vram_wait_s, self.queue_timeout_s)
+                    if not self.admission_changed.wait_for(lambda: not self.vram_resizing or self.draining, timeout):
+                        self.admission_rejected += 1
+                        return False
+                finally:
+                    self.vram_waiting -= 1
             if self.draining:
                 return None
             limit = self.admission_limit()
@@ -6558,6 +6573,29 @@ class Service:
 
     vram_wait_s = 300.0                                  # #533: how long POST /v1/vram waits for a running request
 
+    def vram_when_idle(self, reserve_mib, device=None, below_free_mib=None):
+        """Hold new HTTP inference calls until the active admissions finish and the resize decision is made."""
+        with self.admission_changed:
+            if self.draining or self.vram_resizing:
+                raise ModelBusy("the model is stopping or a VRAM adjustment is already queued")
+            self.vram_resizing = True
+        try:
+            with self.admission_changed:
+                idle = self.admission_changed.wait_for(lambda: not self.admission_reserved or self.draining, self.vram_wait_s)
+                if not idle or self.draining:
+                    raise ModelBusy("a request is still running or the model is stopping")
+            if below_free_mib is not None:
+                free_mib = self.free_vram_mib()
+                if free_mib is None:
+                    return {"status": "skipped", "reason": "VRAM reading unavailable"}
+                if free_mib > below_free_mib:
+                    return {"status": "skipped", "reason": "GPU pressure cleared", "vram_free_mib": free_mib}
+            return self.vram(reserve_mib, device)
+        finally:
+            with self.admission_changed:
+                self.vram_resizing = False
+                self.admission_changed.notify_all()
+
     def vram(self, reserve_mib: int | None, device: int | None = None) -> dict:
         """#533, POST /v1/vram: keep `reserve_mib` of VRAM free for other programs (None: the reserve the engine
         started with), applied between requests - a request that is running finishes first (up to wait_s).  Only an
@@ -6961,6 +6999,7 @@ class Service:
                   # KV cache is gone and the Context gauge must not show it as cached
                   "gen": getattr(self.engine, "gen", None),
                   **dict(getattr(self.engine, "info", {}) or {})}
+        engine["vram_idle_resize"] = True
         can_disable = self.thinking_can_disable()
         if can_disable is not None:                     # the app's own GET /v1/models reads it here
             engine["reasoning"] = {"can_disable": can_disable}
@@ -10139,8 +10178,14 @@ def make_handler(svc: Service):
                         raise ValueError("device: a CUDA device index (0 or more), or null for every card")
                     if d is not None and r is None:
                         raise ValueError("device needs an explicit reserve_mib to free")
+                    wait = req.get("wait_for_idle", False)
+                    threshold = req.get("below_free_mib")
+                    if not isinstance(wait, bool):
+                        raise ValueError("wait_for_idle: true or false")
+                    if threshold is not None and (not wait or type(threshold) is not int or threshold < 0 or r is None or r <= threshold or d is not None):
+                        raise ValueError("below_free_mib requires wait_for_idle and a larger explicit reserve_mib on the primary GPU")
                     try:
-                        self._json(200, svc.vram(r, d))
+                        self._json(200, svc.vram_when_idle(r, d, threshold) if wait else svc.vram(r, d))
                     except EngineDied as e:
                         self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     return

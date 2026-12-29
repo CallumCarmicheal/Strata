@@ -3,9 +3,11 @@ an unloaded engine and applied when it loads again."""
 import io
 import json
 import queue
+import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -158,6 +160,54 @@ class Route(unittest.TestCase):
         code, body = self.request("/v1/vram", {"reserve_mib": 3000})
         self.assertEqual(code, 400)
         self.assertIn("--vram-elastic", body["error"]["message"])
+
+    def test_idle_resize_queues_new_admissions_and_rechecks_pressure(self):
+        self.engine.loaded = True
+        for free, status in ((3500, "skipped"), (1200, "ok")):
+            with self.subTest(free=free), mock.patch.object(self.svc, "free_vram_mib", return_value=free) as sample:
+                self.assertTrue(self.svc.reserve_inference())
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    resize = pool.submit(self.request, "/v1/vram", {"reserve_mib": 24576, "wait_for_idle": True, "below_free_mib": 2048})
+                    try:
+                        deadline = time.monotonic() + 2
+                        while not self.svc.vram_resizing and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertTrue(self.svc.vram_resizing)
+                        next_request = pool.submit(self.svc.reserve_inference)
+                        deadline = time.monotonic() + 2
+                        while not self.svc.vram_waiting and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertEqual(self.svc.vram_waiting, 1)
+                        self.assertFalse(next_request.done())
+                        sample.assert_not_called()
+                    finally:
+                        self.svc.release_inference()
+                    code, response = resize.result(timeout=3)
+                    self.assertTrue(next_request.result(timeout=3))
+                    self.svc.release_inference()
+                    self.assertEqual((code, response["status"]), (200, status))
+                    sample.assert_called_once_with()
+                    self.assertEqual(self.engine.calls, [] if status == "skipped" else [24576])
+
+    def test_idle_resize_timeout_reopens_admission(self):
+        self.engine.loaded = True
+        self.svc.vram_wait_s = 0.05
+        self.assertTrue(self.svc.reserve_inference())
+        try:
+            self.assertEqual(self.request("/v1/vram", {"reserve_mib": 8000, "wait_for_idle": True})[0], 409)
+            self.assertFalse(self.svc.vram_resizing)
+            self.assertTrue(self.svc.reserve_inference())
+            self.svc.release_inference()
+        finally:
+            self.svc.release_inference()
+        self.assertEqual(self.engine.calls, [])
+
+    def test_idle_resize_error_reopens_admission(self):
+        self.engine.loaded, self.engine.elastic = True, False
+        self.assertEqual(self.request("/v1/vram", {"reserve_mib": 8000, "wait_for_idle": True})[0], 400)
+        self.assertFalse(self.svc.vram_resizing)
+        self.assertTrue(self.svc.reserve_inference())
+        self.svc.release_inference()
 
     def test_unloaded_keeps_the_reserve_for_the_next_load(self):
         code, body = self.request("/v1/vram", {"reserve_mib": 5000})
