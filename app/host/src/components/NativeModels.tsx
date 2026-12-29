@@ -58,6 +58,7 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const [expert, setExpert] = useKept('models.expert', manual), [multiple, setMultiple] = useKept('models.multiple', false), [roles, setRoles] = useKept<Roles | null>('models.roles', null), [kv, setKv] = useKept('models.kv', 'int8'), [lowRam, setLowRam] = useKept('models.lowRam', 'auto'), [split, setSplit] = useKept('models.split', 'auto');
     const [resourceProfileAny, setResourceProfileAny] = useKept<'work' | 'performance'>('models.profile', 'work'), [nemoProfile, setNemoProfile] = useKept<'work' | 'performance'>('models.profile.nemochonk', 'performance');
     const [vramTargetEdit, setVramTargetEdit] = useState<{ model: string; text: string; enabled: boolean } | null>(null);
+    const [liveTargetEdit, setLiveTargetEdit] = useState<{ instance: string; text: string } | null>(null);
     // Keep both Drafting controls alive as long as the applied settings signature.
     const [drafting, setDrafting] = useKept('models.drafting', 'auto'), [lingMtp, setLingMtp] = useKept('models.lingMtp', 'auto');
     // #8350: Loop (Qwen4) and the Ling expert skip are kept the same way, or leaving Models and coming back showed Loop Off again.
@@ -177,6 +178,10 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
     const vramTargetGiB = usesVramTarget && vramTargetText !== '' ? Number(vramTargetText) : null;
     const vramTargetChanged = vramTargetLimit > 0 && vramTargetGiB !== savedVramTarget;
     const vramTargetInvalid = usesVramTarget && (vramTargetGiB === null || !Number.isFinite(vramTargetGiB) || vramTargetGiB < 1 || vramTargetGiB > vramTargetLimit);
+    const liveVram = loadedSelected?.liveVram;
+    const liveTargetText = liveTargetEdit?.instance === loadedSelected?.id ? liveTargetEdit?.text ?? '' : String(liveVram?.pendingGiB ?? liveVram?.appliedGiB ?? '');
+    const liveTargetGiB = liveTargetText === '' ? NaN : Number(liveTargetText);
+    const liveTargetValid = Number.isFinite(liveTargetGiB) && liveTargetGiB >= 0 && liveTargetGiB <= (loadedSelected?.vramTargetGiB ?? 0);
     const pickResourceProfile = (profile: 'work' | 'performance') => {
         setResourceProfile(profile);
         if (selectedSize && vramTargetLimit > 0) setVramTargetEdit({ model: selectedSize.id, text: vramTargetText, enabled: false });
@@ -366,10 +371,27 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
               onChange={event => setVramTargetEdit({ model: selectedSize.id, text: event.target.value, enabled: true })}/>
           <small id="native-vram-target-hint" className="muted">{vramTargetInvalid
               ? tr("Enter a target between 1 and {0} GiB.", [vramTargetLimit])
-              : tr("Applies at model load. Actual VRAM usage can vary.")}</small>
+              : tr("Sets the live resizing ceiling at model load. Actual VRAM usage can vary.")}</small>
         </> : null}
         {loadedSelected && vramTargetChanged ? <Btn size="sm" disabled={pending || !!active || vramTargetInvalid} onClick={() => void load()}>{tr("Reload model")}</Btn> : null}
       </div> : null}
+      {usesVramTarget && loadedSelected && liveVram?.supported ? <div className="native-vram-target">
+        <label className="native-choice__label" htmlFor="native-live-vram-target">{tr("Live target (GiB)")}</label>
+        <input id="native-live-vram-target" className="st-input" type="number" inputMode="decimal" min={0} max={loadedSelected.vramTargetGiB ?? undefined} step="any"
+            value={liveTargetText} disabled={pending || liveVram.pendingGiB !== null}
+            onChange={event => setLiveTargetEdit({ instance: loadedSelected.id, text: event.target.value })}/>
+        <Btn size="sm" disabled={pending || !liveTargetValid || liveVram.pendingGiB !== null} onClick={() => void perform(async () => {
+            await nativeAction(`instances/${loadedSelected.id}/vram`, { targetGiB: liveTargetGiB });
+            setLiveTargetEdit(null);
+        })}>{tr("Apply live target")}</Btn>
+        <small className="muted" role="status">{liveVram.pendingGiB !== null
+            ? tr("Queued until this model’s requests finish.")
+            : liveVram.error ?? (liveVram.source === 'pressure'
+                ? tr("GPU pressure requested the smallest expert cache. Set a live target to grow it again.")
+                : tr("Use 0 to release as much expert cache as possible. The model stays loaded."))}
+            {liveVram.reserveMet === false && liveVram.freeAfterMiB !== null ? <> {tr("The engine could free only {0} GiB.", [(liveVram.freeAfterMiB / 1024).toFixed(1)])}</> : null}
+        </small>
+      </div> : usesVramTarget && loadedSelected?.vramTargetGiB != null && loadedSelected.metrics ? <p className="small muted">{tr("This load has no elastic expert cache available for live resizing.")}</p> : null}
       {tr(q4 ? <Qwen4Plan selectedModel={selectedSize?.model} q4={q4} loop={q4Loop} onLoop={setQ4Loop} loopOffered={q4Own} pleOptions={q4PleOptions} ple={q4Ple} onPle={setQ4Ple} pleBaseGb={selectedSize?.files_on_disk ? selectedSize?.remaining_download_gb ?? null : selectedSize?.download_gb ?? null} disabled={!!active}/> : null)}
       {tr(loadedSelected?.drafterOffer ? <div className="native-drafter-offer" role="status"><span>{tr(loadedSelected.drafterOffer.kind === 'dflash2' ? "Download the DFlash2 drafter ({0} GB) for faster replies" : "Download the draft layer ({0} GB) for faster replies", [String(loadedSelected.drafterOffer.gb ?? '')])}</span><Btn variant="primary" disabled={pending || !!active} onClick={() => perform(async () => { const r = await nativeAction<NativeJob>('operations', { kind: 'drafter', args: { model: selectedSize!.id } }); setJobId(r.id); })}>{tr("Download")}</Btn><Btn disabled={pending} onClick={() => perform(async () => { await nativeAction('operations', { kind: 'drafter-decline', args: { model: selectedSize!.id } }); })}>{tr("Not now")}</Btn></div> : null)}
       {tr(loadedSelected?.drafterReadyKind === 'dflash2' ? <div className="native-drafter-offer" role="status"><span>{tr("The DFlash2 drafter is downloaded. The model keeps its current drafter until it loads again.")}</span><Btn variant="primary" disabled={pending || !!active} onClick={() => load()}>{tr("Reload to use DFlash2")}</Btn></div> : null)}

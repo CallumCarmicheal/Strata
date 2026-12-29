@@ -75,7 +75,9 @@ test('a Qwen4 VRAM target budgets the launch and preserves the saved engine flag
     assert.equal(reserveOf(capped.args), '8192');
     assert.equal(capped.args[capped.args.indexOf('--expert-cache') + 1], 'auto');
     assert.equal(capped.args[capped.args.indexOf('--max-context') + 1], '262144');
+    assert.equal(capped.vram_elastic, true);
     assert.equal(f.read().ui_vram_target_gib, 16);
+    assert.equal(f.read().vram_elastic, undefined);
     assert.deepEqual(f.read().user_args, user_args);
     const saved = await load(f, { model, resourceProfile: 'work' });
     assert.equal(reserveOf(saved.args), '8192');
@@ -85,6 +87,7 @@ test('a Qwen4 VRAM target budgets the launch and preserves the saved engine flag
     const uncapped = await load(f, { model, resourceProfile: 'work', vramTargetGiB: null });
     assert.equal(reserveOf(uncapped.args), '1536');
     assert.equal(uncapped.args[uncapped.args.indexOf('--expert-cache') + 1], '4000');
+    assert.equal(uncapped.vram_elastic, undefined);
     assert.equal(f.read().ui_vram_target_gib, null);
   } finally { await f.native.close(); f.cleanup(); }
 });

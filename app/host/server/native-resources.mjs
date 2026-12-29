@@ -62,10 +62,12 @@ export function reserveChoice(config,hardware,values={},baselineReserve=0){
 export const explicitReserve=(config,values={},hardware=null)=>reserveChoice(config,hardware,values).asked;
 
 /** Use the CUDA GGUF engine's auto cache and its free-memory reserve for this start only. */
+export const vramTargetCard=(config,hardware)=>hardware?.gpus?.find(g=>g.index===(Array.isArray(config.gpu)?config.gpu[0]:config.gpu??0));
+
 export function withVramTarget(config,hardware,target) {
  if(target===null||target===undefined)return config;
  const indices=Array.isArray(config.gpu)?config.gpu:[config.gpu??0];
- const card=hardware?.gpus?.find(g=>g.index===indices[0]);
+ const card=vramTargetCard(config,hardware);
  const backend=config.backend??(hardware?.engine_vendor==='nvidia'||card?.vendor==='nvidia'?'cuda':null);
  const total=Number(card?.vram_gb);
  if(!isQwen4(config)||!/\.gguf$/i.test(qwen4ModelArg(config)??'')||backend!=='cuda'||indices.length!==1||
@@ -80,7 +82,7 @@ export function withVramTarget(config,hardware,target) {
   wholeMib(flagValue(config[USER_KEY],flag))??0);
  // Serve merges user_args again. Make these two launch overrides authoritative without changing the saved options.
  const owned=setFlag(setFlag(capture(config),flag,reserve),'--expert-cache','auto');
- return stamped({...config,vram_reserve_mib:reserve},owned);
+ return stamped({...config,vram_reserve_mib:reserve,vram_elastic:true},owned);
 }
 
 /** True when the probe says this card drives no display: only compute runs on it. Unknown counts as a display card. */
