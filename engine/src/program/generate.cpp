@@ -12825,6 +12825,7 @@ int main(int argc, char** argv) {
         int fake_fails = ::strata::program::RuntimeConfig::value("STRATA_TEST_CACHE_FAIL") ? std::atoi(::strata::program::RuntimeConfig::value("STRATA_TEST_CACHE_FAIL")) : 0;
         int failed = 0;
         int zero_reads = 0;
+        const int max_reserve_retries = 6;
         for (int attempt = 0;; ++attempt) {
             bool ok = false;
             if (fake_fails > 0) {
@@ -12861,7 +12862,9 @@ int main(int argc, char** argv) {
 #endif
                 return 1;
             }
-            if (!auto_cache || attempt - failed >= 6) break;
+            const bool retry_segmented = wddm_discrete && xcache.segmented();
+            const bool retries_exhausted = attempt - failed >= max_reserve_retries;
+            if (!auto_cache || (retries_exhausted && !retry_segmented)) break;
             cudaMemset(xcache.device_slot(0), 0, (size_t) xcache.bytes());
             cudaDeviceSynchronize();
             size_t free_b = 0, total_b = 0;
@@ -12881,7 +12884,15 @@ int main(int argc, char** argv) {
             int64_t give = want - (int64_t) free_b + (64ll << 20);
             if (free_b < ((size_t) 16 << 20))
                 give = std::max<int64_t>(give, ++zero_reads <= 2 ? 1ll << 30 : xcache.bytes() / 4);
-            const int64_t keep_bytes = xcache.bytes() - give;
+            if (retries_exhausted) {
+                std::fprintf(stderr, "strata generate: disabling the expert cache after %d smaller tries: "
+                                     "only %lld MiB free, need %lld MiB\n", max_reserve_retries,
+                             (long long) (free_b >> 20), (long long) (want >> 20));
+                xcache.close();
+                shrink_to(0);
+                break;
+            }
+            const int64_t keep_bytes = strata::core::expert_cache_retry_bytes(xcache.bytes(), give, retry_segmented);
             std::fprintf(stderr, "strata generate: only %lld MiB free once the slots are written (need %lld MiB: reserve %d MiB + %lld MiB post-cache); "
                                  "shrinking the expert cache\n", (long long) (free_b >> 20), (long long) (want >> 20),
                          o.vram_reserve_mib, (long long) ((pipe_first + post_cache_extra_b) >> 20));

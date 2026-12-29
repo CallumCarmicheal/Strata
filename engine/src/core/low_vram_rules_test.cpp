@@ -95,6 +95,14 @@ int main() {
     CHECK(wddm_late_alloc_mib(false, false) == 256);
     CHECK(wddm_late_alloc_mib(true, true) == 0);
 
+    // A post-write shortfall can be larger than the requested cache. Retry a smaller
+    // segmented cache on WDDM, and keep the original estimate for ordinary shortfalls.
+    constexpr int64_t MiB = 1ll << 20;
+    CHECK(expert_cache_retry_bytes(7010 * MiB, (10143 - 3026 + 64) * MiB, true) == 3505 * MiB);
+    CHECK(expert_cache_retry_bytes(3505 * MiB, 512 * MiB, true) == 2993 * MiB);
+    CHECK(expert_cache_retry_bytes(3505 * MiB, 4096 * MiB, true) == 3505 * MiB / 2);
+    CHECK(expert_cache_retry_bytes(7010 * MiB, 7181 * MiB, false) < 0);
+
     // #10531: never suggest a --vram-reserve-mib that exceeds free VRAM at sizing time or when cache has 0 slots.
     CHECK(!vram_reserve_advice_safe(812, 540, 151));
     CHECK(!vram_reserve_advice_safe(540, 540, 151));

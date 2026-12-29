@@ -87,6 +87,13 @@ inline int64_t wddm_late_alloc_mib(bool wddm_discrete, bool defaults026, int64_t
     return wddm_discrete ? kWddmLateAllocMib : base_late_mib;
 }
 
+/// Under WDDM a large free-memory shortfall after touching a segmented cache can exceed the cache's
+/// size. Test a half-sized cache in that case, and check the same reserve again after touching it.
+inline int64_t expert_cache_retry_bytes(int64_t cache_bytes, int64_t give_bytes, bool wddm_segmented) noexcept {
+    const int64_t estimated = cache_bytes - give_bytes;
+    return wddm_segmented ? std::max(estimated, cache_bytes / 2) : estimated;
+}
+
 /// Automatic non-vision VRAM reserve (MiB) for discrete <= 12.5 GiB GPUs.
 /// Never overrides an explicit --vram-reserve-mib (vision passes 2100 explicitly) or non-default reserves.
 inline int low_vram_auto_reserve_mib(bool discrete, bool reserve_given, int cur_reserve_mib, uint64_t total_vram_bytes) noexcept {

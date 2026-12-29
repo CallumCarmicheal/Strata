@@ -3,6 +3,7 @@
 // Uniform and sized slots.  Needs a CUDA device with virtual memory management (exits 77 without one).
 #include "strata/core/expert_cache.hpp"
 #include "strata/core/expert_cache_refuse.hpp"
+#include "strata/core/low_vram_rules.hpp"
 #include "strata/core/residency_trim.hpp"
 
 #include <cuda_runtime.h>
@@ -94,6 +95,16 @@ int main() {
             return fail("slots_within / bytes_of");
         c.close();
         if (c.valid() || c.slots() != 0) return fail("close");
+
+        // Model the WDDM post-write shortfall exceeding the first cache's size. Reopen
+        // the same cache at the retry size and check that it still shrinks and grows.
+        const int64_t retry_slots = strata::core::expert_cache_retry_bytes(kSlots * kBlob, 2 * kSlots * kBlob, true) / kBlob;
+        const bool reopened = sized ? c.open_sized(std::vector<int64_t>(retry_slots, kBlob), 4, 64, err)
+                                    : c.open(retry_slots, 4, 64, kBlob, err);
+        if (!reopened || !c.segmented() || c.slots() != kSlots / 2) return fail("retry: reopen smaller", err);
+        if (!fill(c, 0, retry_slots, kBlob)) return fail("retry: fill");
+        if (!c.shrink(2 * kSeg, err) || c.slots() != 16 || !check(c, 16, kBlob)) return fail("retry: shrink", err);
+        if (!c.grow(1ll << 40, err) || c.slots() != retry_slots || !check(c, 16, kBlob)) return fail("retry: regrow", err);
     }
     // a shrink the driver refuses part way (strata/core/expert_cache_refuse.hpp): what was given back before the refusal
     // is gone, the rest keeps its bytes, the residency entries past it are taken (strata/core/residency_trim.hpp), and a
