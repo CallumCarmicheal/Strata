@@ -393,6 +393,7 @@ from serve import dsv41_kind  # noqa: E402
 from serve import dsml  # noqa: E402
 from serve import ds_pictures  # noqa: E402
 from serve import qwen4_kind  # noqa: E402
+from serve import video as video_api  # noqa: E402
 from serve import hip_graph_env  # noqa: E402
 from serve import kqp_default  # noqa: E402
 from serve import qwen4_dialect  # noqa: E402
@@ -4014,6 +4015,8 @@ class Vision:
         self.cpu_only = not cfg.get("gpu")              # a CPU reader by choice: an on-demand start asks the expert cache for nothing
         self.cpu_note = None                            # why, in words for the person (strata_control/reader_room.py), when the card had no room
         self.reader = None                              # "own" (Strata's) or "mtmd" (llama.cpp's) from the READY line; None for an older reader
+        self.video_enabled = cfg.get("video") is True
+        self.supports_video_pair = None
         self.proc = None
         self.stopped = True
         # Encoding and process lifecycle share this lock: CPU /tokenize may run beside engine generation, while
@@ -4194,6 +4197,7 @@ class Vision:
         # Since 0.2.16 strata-vision has no other reader to fall back on: a GPU reader that does not start is replaced by the CPU reader (_start).
         words = line.split()
         self.reader = words[2] if len(words) > 2 else None
+        self.supports_video_pair = "VIDEO_PAIR1" in words[3:]
 
     #: how long a reader that has already ended may still hold its output pipe open (a debugger attached to it, a child it started) before the start is
     #: judged: the pipe's end does not come, the process's end is what counts.
@@ -4556,6 +4560,41 @@ class Vision:
                     if str(self.cache[old][0]) not in held:
                         self.cache.pop(old)[0].unlink(missing_ok=True)
             return self.cache[key]
+
+    def encode_pair(self, first: bytes, second: bytes) -> tuple[Path, int]:
+        """Send two independently sampled frames to the native vision tower."""
+        key = "v_" + hashlib.sha256(struct.pack("<Q", len(first)) + first + second).hexdigest()[:30]
+        with self.lock:
+            if self._ensure_dir() and self.alive():
+                self.restart()
+            if not self.alive() or not self.supports_video_pair:
+                raise ValueError("the picture reader does not support native video (VIDEO_PAIR1)")
+            if key in self.cache:
+                self.cache[key] = self.cache.pop(key)
+                return self.cache[key]
+            frame0, frame1, out = (self.dir / f"{key}{suffix}" for suffix in ("_0.img", "_1.img", ".sve"))
+            try:
+                frame0.write_bytes(first)
+                frame1.write_bytes(second)
+                self.proc.stdin.write(f"ENCV {frame0.name} {frame1.name} {out.name}\n")
+                self.proc.stdin.flush()
+                line = self._readline(VISION_ENCODE_S, "the video pair could not be read").strip()
+                words = line.split()
+                if len(words) != 5 or words[0] != "OK" or not words[1].isascii() or not words[1].isdigit():
+                    raise ValueError("the picture reader could not encode the video pair")
+                rows = int(words[1])
+                if not 0 < rows <= video_api.MAX_ROWS or not out.is_file():
+                    raise ValueError("the picture reader returned invalid video embeddings")
+                self.cache[key] = (out, rows)
+                return self.cache[key]
+            except (OSError, RuntimeError) as exc:
+                self.stopped = True
+                raise ValueError("the video encoder stopped or timed out") from exc
+            finally:
+                frame0.unlink(missing_ok=True)
+                frame1.unlink(missing_ok=True)
+                if key not in self.cache:
+                    out.unlink(missing_ok=True)
 
     def warn_if_over_limit(self, tokens: int) -> None:
         """I7: one picture that became more than 4 times the limit is logged with the numbers, so the next report has them (the reader's own
@@ -5590,6 +5629,7 @@ class Service:
                  vision: Vision | None = None, sampling_defaults: dict | None = None,
                  fit_max_tokens: bool = True):
         self.engine, self.tok, self.template, self.model, self.vision = engine, tokenizer, template, model_name, vision
+        self.video_preparation = threading.BoundedSemaphore(1)
         self.literals = literal_tags(getattr(tokenizer, "control_tokens", ()))   # texts that stay text inside a message
         # the thinking of the latest replies, by their answer's text, each beside the end of the prompt it answered
         # (_restore_reasoning)
@@ -6173,6 +6213,58 @@ class Service:
                         return False
             return True
         return bool((self.hy4 or self.inkling or getattr(self, "ling32", False) or getattr(self, "nemochonk", False) or getattr(self, "muse", False)) and (getattr(self.engine, "info", None) or {}).get("images") == 1)
+
+    def has_video(self) -> bool:
+        return (self.model_arch == qwen4_kind.ARCH and isinstance(self.vision, Vision)
+                and self.vision.video_enabled and self.vision.supports_video_pair is not False
+                and str((getattr(self.engine, "info", None) or {}).get("native_video")) == "1"
+                and self.has_vision() and video_api.available())
+
+    def _decode_video_media(self, media, fetched, cancel, retained):
+        if not self.has_video():
+            raise ValueError("native MP4 requires an enabled vision.video setting, a Qwen4 video engine and reader, and FFmpeg")
+        if sum(part["type"] == "video" for part in media) > video_api.MAX_CLIPS:
+            raise ValueError("native video accepts at most two MP4 clips per request")
+        while not self.video_preparation.acquire(timeout=0.25):
+            if cancel is not None and cancel.is_set():
+                raise ClientGone()
+        retained.callback(self.video_preparation.release)
+        plan = []
+        try:
+            for part in media:
+                src = part["source"]
+                if part["type"] == "video":
+                    plan.append(("video", video_api.decode(src, cancel)))
+                else:
+                    if self.offline and src.startswith(("http://", "https://")):
+                        raise ValueError("offline mode cannot download an image URL")
+                    plan.append(("image", self._fetch_images([src], fetched, cancel)[0]))
+        except InterruptedError:
+            raise ClientGone() from None
+        return plan
+
+    def _encode_video_media(self, plan, ids, cancel):
+        self._vision_up()
+        encoded = []
+        total_rows = 0
+        for kind, source in plan:
+            group = []
+            if kind == "image":
+                if cancel is not None and cancel.is_set():
+                    raise ClientGone()
+                path, rows = self.vision.encode(source)
+                group.append((path, rows, None))
+            else:
+                for first, second, timestamp in source:
+                    if cancel is not None and cancel.is_set():
+                        raise ClientGone()
+                    path, rows = self.vision.encode_pair(first, second)
+                    group.append((path, rows, timestamp))
+            total_rows += sum(rows for _, rows, _ in group)
+            if total_rows > video_api.MAX_ROWS:
+                raise ValueError("video and images exceed the 16384 visual-token request limit")
+            encoded.append((kind, group))
+        return video_api.expand(ids, encoded, self.tok)
 
     def inkling_default_budget(self, effort) -> int:
         """Inkling's default thinking budget at a level: STRATA_INKLING_THINKING_BUDGET (or the config's inkling_thinking_budget) names one number
@@ -6898,7 +6990,7 @@ class Service:
         """#332: a monitor record for this request, or None when the monitor is off (nothing is kept then)."""
         if not self.api_monitor:
             return None
-        inp, inp_truncated = self._bounded_pretty_json(req)
+        inp, inp_truncated = self._bounded_pretty_json(video_api.monitor_preview(req))
         record = {"id": uuid.uuid4().hex[:12], "path": path, "model": req.get("model") or self.model,
                   "started_at": time.time(), "state": "queued", "stream": bool(req.get("stream")),
                   "response_format": (req.get("response_format") or {}).get("type")
@@ -7404,7 +7496,13 @@ class Service:
         self.embeddings.path = None
         self.embeddings.keys = None
         images = images_of(messages)
-        had_images = bool(images)
+        media = [part for message in messages if isinstance(message.get("content"), list)
+                 for part in message["content"] if part.get("type") in ("image", "video")]
+        video_plan = []
+        if any(part["type"] == "video" for part in media):
+            video_plan = self._decode_video_media(media, fetched, cancel, retained)
+            images = []
+        had_images = bool(images or video_plan)
         self.embeddings.hy4 = self._drop_hy4_images(getattr(self.embeddings, "hy4", None))
         self.embeddings.inkling = self._drop_hy4_images(getattr(self.embeddings, "inkling", None))      # an earlier pass of this request left its files: gone first
         gguf_images = False
@@ -7488,9 +7586,14 @@ class Service:
             # run on the GPU at the same time - an encode during a running request left that request stuck at
             # "reading the prompt" with CPU and GPU busy, for good (reproduced).  So encoding takes its turn in the
             # same FIFO as the requests.
-        with (self._turn(cancel) if images else contextlib.nullcontext()), \
-                (self.vision.batch() if images and hasattr(self.vision, "batch") else contextlib.nullcontext()):
-            if images:
+        with (self._turn(cancel) if images or video_plan else contextlib.nullcontext()), \
+                (self.vision.batch() if (images or video_plan) and hasattr(self.vision, "batch") else contextlib.nullcontext()):
+            if video_plan:
+                try:
+                    ids, encoded = self._encode_video_media(video_plan, ids, cancel)
+                finally:
+                    self.last_image_at = time.time()
+            elif images:
                 if not self._vision_all_cached(images, strict=True):
                     self._vision_up()
                 try:
@@ -7563,7 +7666,7 @@ class Service:
                 print(f"[strata] max_tokens {max_new} shortened to {max(1, room)}: the prompt ({eff_prompt_len} tokens) leaves that much "
                       f"of the context ({ctx}); \"fit_max_tokens\": false answers 400 instead", flush=True)
                 max_new = max(1, room)          # a shorter completion beats a 400 (the default)
-            if images:
+            if images or video_plan:
                 # The request's images in one file for GENI (~10 MB a picture), written once nothing above refuses the
                 # request: one refused after it (the engine starting, no room) left it in the vision directory for good,
                 # one more for every retry of a 503.  run() deletes it; drop_embeddings() if run() never starts.
@@ -10013,6 +10116,8 @@ def make_handler(svc: Service):
                              "architecture": {"input_modalities": ["text", "image"] if svc.has_vision() else ["text"],
                                               "output_modalities": ["text"]}}
                     can_disable = svc.thinking_can_disable()
+                    if svc.has_video():
+                        model["architecture"]["input_modalities"].append("video")
                     if can_disable is not None:
                         model["reasoning"] = {"can_disable": can_disable}
                     if not loaded and (svc.idle_unload_s or getattr(svc.engine, "unloaded", False)):

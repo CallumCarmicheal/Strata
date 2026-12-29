@@ -49,6 +49,24 @@ If Windows prevents renaming the host directory, the script makes and verifies a
 ./customizations/CustomStrata.ps1 -Action Restore -InstallRoot $app -DeploymentId '<deployment ID>'
 ```
 
+## Native MP4 for a headless Qwen4 API
+
+The Windows NVIDIA Qwen4 GGUF build accepts a `video_url` part in a user turn on `POST /v1/chat/completions`. Send an inline MP4 data URL, such as the object below, alongside a text part. Audio is ignored. The API accepts up to two clips per request, each up to 16 MiB and 16 seconds, and samples at 2 fps. `GET /v1/models` lists `video` when the route is available.
+
+```json
+{"type":"video_url","video_url":{"url":"data:video/mp4;base64,<MP4 bytes encoded as base64>"}}
+```
+
+Use the `q4_lite` build of `strata.exe` and the matching build of `strata-vision.exe` from this branch. Configure the engine with the `cuda-compile` preset under `engine`, add `-DSTRATA_GEOMETRY=q4_lite`, and select the CUDA architecture of the local GPU (`86-real` on an RTX 3090). Configure `terminal/tools/vision` with `-DSTRATA_VISION_CUDA=ON` and build `strata-vision` with the same toolkit and architecture. Keep the matching CUDA DLLs next to the executables and put `ffmpeg` and `ffprobe` on the server's PATH.
+
+Copy the prepared model config. Set `exe` and `vision.exe` in the copy to the two new executables, set `vision.video` to `true`, and keep the existing model, mmproj, context, and parallel settings. Start Serve from this checkout's `terminal` directory using that copied config.
+
+```powershell
+python -m serve.server --engine strata --config $modelConfig --host 127.0.0.1 --port 18659 --offline
+```
+
+The Qwen vision tower's two temporal patch taps and native video pad handling are based on the [upstream video patch](https://github.com/Niko1221/Strata/pull/8095).
+
 ## Test and update
 
 ```powershell

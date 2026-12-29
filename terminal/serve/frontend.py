@@ -365,6 +365,7 @@ def _text_of(content) -> str:
 
 
 IMAGE_PARTS = ("image_url", "input_image", "image")
+VIDEO_PARTS = ("video_url", "input_video", "video")
 
 # Thinking levels.  The model's template knows low, medium and xhigh (its default; "high" means xhigh), and
 # enable_thinking=false for none.  Clients spell these many ways; everything maps onto those four.
@@ -540,7 +541,8 @@ def _image_source(part: dict) -> str:
 def _parts_of(content):
     """Message content for the template: a string when there is no image (unchanged behaviour), otherwise the
     template's list form - text items and image items, in order - whose image items carry their source."""
-    if not _has_image(content):
+    if not _has_image(content) and not (isinstance(content, list) and
+            any(isinstance(p, dict) and p.get("type") == "video_url" for p in content)):
         return _text_of(content)
     items = []
     for part in content:
@@ -548,6 +550,13 @@ def _parts_of(content):
             continue
         if part.get("type") in IMAGE_PARTS:
             items.append({"type": "image", "source": _image_source(part)})
+        elif part.get("type") == "video_url":
+            source = part.get("video_url")
+            if isinstance(source, dict):
+                source = source.get("url")
+            if not isinstance(source, str) or not source.startswith("data:video/mp4;base64,"):
+                raise ValueError("video_url requires an inline data:video/mp4;base64, URL")
+            items.append({"type": "video", "source": source})
         elif part.get("type") in TEXT_PARTS and "text" in part:
             items.append({"type": "text", "text": part.get("text", "")})
     return items
@@ -1029,8 +1038,13 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
             role = "system"
         # an image is read in a user, tool or assistant message; the system prompt takes text only, as _text_of reads
         images = role in ("user", "tool", "assistant")
-        content = _check_parts(m.get("content"), f"messages[{i}].content",
-                               TEXT_PARTS + IMAGE_PARTS if images else TEXT_PARTS)
+        allowed = TEXT_PARTS + (IMAGE_PARTS if images else ()) + (("video_url",) if role == "user" else ())
+        content = m.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") in VIDEO_PARTS and part.get("type") not in allowed:
+                    raise ValueError("video input requires a video_url part in a user message")
+        content = _check_parts(content, f"messages[{i}].content", allowed)
         out = {"role": role, "content": _parts_of(content) if images else _text_of(content)}
         if role == "tool":
             out["_call_id"] = m.get("tool_call_id")
