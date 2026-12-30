@@ -13,12 +13,16 @@ export function nativeModelEntries(instances) {
     // engine's private port, whose key is new at every load
     // whether reasoning_effort "none" really turns thinking off: the engine's own answer, left out when it gave none
     const canDisable = i.metrics?.engine?.reasoning?.can_disable;
+    const video = i.metrics?.engine?.video === true;
     const entry = {
       id: i.apiModelId,
       object: 'model',
       owned_by: 'strata',
       status: { value: 'loaded' },
-      architecture: { input_modalities: i.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
+      architecture: {
+        input_modalities: video ? ['text', 'image', 'video'] : i.vision ? ['text', 'image'] : ['text'],
+        output_modalities: ['text'],
+      },
       ...(n_ctx ? { context_length: n_ctx } : {}),
       ...(typeof canDisable === 'boolean' ? { reasoning: { can_disable: canDisable } } : {}),
       meta: { instanceId: i.id, gpus: i.gpus, label: i.label, aliases: i.aliases, ...(n_ctx ? { n_ctx } : {}) },

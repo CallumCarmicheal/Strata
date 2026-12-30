@@ -7118,6 +7118,8 @@ class Service:
                   "gen": getattr(self.engine, "gen", None),
                   **dict(getattr(self.engine, "info", {}) or {})}
         engine["vram_idle_resize"] = True
+        if self.has_video():
+            engine["video"] = True
         can_disable = self.thinking_can_disable()
         if can_disable is not None:                     # the app's own GET /v1/models reads it here
             engine["reasoning"] = {"can_disable": can_disable}

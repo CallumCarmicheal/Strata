@@ -72,6 +72,12 @@ test('a text-only model advertises text input only', () => {
   assert.deepEqual(rows[0].architecture.input_modalities, ['text']);
 });
 
+test('the app API advertises video only when the serving engine reports it', () => {
+  const rows = nativeModelEntries([instance({ metrics: { engine: { video: true } } })]);
+  assert.deepEqual(rows.map(row => row.architecture.input_modalities),
+    [['text', 'image', 'video'], ['text', 'image', 'video']]);
+});
+
 test('every ready instance gets its own rows', () => {
   const rows = nativeModelEntries([
     instance({ id: 'one', apiModelId: 'swift-iq3_s', aliases: ['Strata'] }),
