@@ -20,6 +20,11 @@ $patch = Join-Path $PSScriptRoot $manifest.context.patch
 
 function Read-Json($Path) { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json }
 function Hash($Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Existing-Hash($Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return $null }
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Expected a file at $Path." }
+    Hash $Path
+}
 function Write-Json($Value, $Path) {
     $temp = "$Path.$([guid]::NewGuid()).tmp"
     try {
@@ -108,8 +113,8 @@ function Get-SourceBytes($File) {
 function Check-Api {
     $states = foreach ($file in $manifest.api.files) {
         $target = Get-Target $file
-        if (!(Test-Path -LiteralPath $target)) { return 'Target missing' }
-        $digest = Hash $target
+        $digest = Existing-Hash $target
+        if ($null -eq $digest -and $null -ne $file.beforeSha256) { return 'Target missing' }
         if ($digest -eq $file.beforeSha256) { 'Compatible' }
         elseif ($digest -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-SourceBytes $file)))) { 'Already applied' }
         else { return 'Conflict' }
@@ -211,8 +216,8 @@ function Restore-Deployment($Backup, $Journal) {
     } elseif (!(Check-Tree $hostDir $Journal.beforeHost)) { throw 'The original host is missing.' }
     foreach ($file in $Journal.files) {
         $saved = Join-Path (Join-Path $Backup 'files') $file.path
-        if ((Hash $saved) -ne $file.beforeSha256) { throw "Backup failed verification for $($file.path)." }
-        if ((Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The current dependency differs from the recorded files: $($file.path)." }
+        if ((Existing-Hash $saved) -ne $file.beforeSha256) { throw "Backup failed verification for $($file.path)." }
+        if ((Existing-Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The current dependency differs from the recorded files: $($file.path)." }
     }
     if ($DryRun) { return }
     if ($Journal.hostInPlace -and $Journal.status -eq 'Applied') {
@@ -221,7 +226,9 @@ function Restore-Deployment($Backup, $Journal) {
     }
     foreach ($file in $Journal.files) {
         $target = Get-Target $file
-        if ((Hash $target) -ne $file.beforeSha256) { Replace-File (Join-Path (Join-Path $Backup 'files') $file.path) $target }
+        if ((Existing-Hash $target) -eq $file.beforeSha256) { continue }
+        if ($null -eq $file.beforeSha256) { Remove-Item -LiteralPath $target -Force }
+        else { Replace-File (Join-Path (Join-Path $Backup 'files') $file.path) $target }
     }
     if ($Journal.hostInPlace) {
         Set-HostFiles $originalHost $currentHost $Journal.beforeHost
@@ -230,7 +237,7 @@ function Restore-Deployment($Backup, $Journal) {
         Move-Directory $originalHost $hostDir
     }
     if (!(Check-Tree $hostDir $Journal.beforeHost)) { throw 'Host restoration failed verification.' }
-    foreach ($file in $Journal.files) { if ((Hash (Get-Target $file)) -ne $file.beforeSha256) { throw "Restored file failed verification: $($file.path)." } }
+    foreach ($file in $Journal.files) { if ((Existing-Hash (Get-Target $file)) -ne $file.beforeSha256) { throw "Restored file failed verification: $($file.path)." } }
     $Journal.status = 'Restored'
     Write-Json $Journal (Join-Path $Backup 'deployment.json')
 }
@@ -257,13 +264,16 @@ if ($Feature -contains 'Context') {
     $files = @($manifest.context.files)
 }
 if ($Feature -contains 'Api') {
+    $expectedApi = @($manifest.api.files | ForEach-Object { "$($_.root)/$($_.path) $($_.beforeSha256)" } | Sort-Object)
+    $stagedApi = @($build.api | ForEach-Object { "$($_.root)/$($_.path) $($_.beforeSha256)" } | Sort-Object)
+    if (($expectedApi -join "`n") -cne ($stagedApi -join "`n")) { throw 'The staged API file list does not match the manifest.' }
     foreach ($file in $build.api) {
         if ((Hash (Get-Target $file $stage)) -ne $file.afterSha256) { throw 'The staged server files failed verification.' }
-        if ((Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The installed file differs from the supported version: $($file.path)." }
+        if ((Existing-Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The installed file differs from the supported version: $($file.path)." }
     }
     $files += @($build.api)
 }
-$pending = @($files | Where-Object { (Hash (Get-Target $_)) -ne $_.afterSha256 })
+$pending = @($files | Where-Object { (Existing-Hash (Get-Target $_)) -ne $_.afterSha256 })
 if ((Check-Tree $hostDir $build.host) -and !$pending.Count) { Write-Output 'Already applied'; return }
 if ($pending.Count -ne $files.Count) { throw 'Restore or finish the existing deployment first.' }
 if (Test-Path -LiteralPath $backupRoot -PathType Container) {
@@ -282,6 +292,7 @@ $incoming = Join-Path $backup 'host-incoming'
 Copy-Item -LiteralPath $stageHost -Destination $incoming -Recurse
 if (!(Check-Tree $incoming $build.host)) { throw 'Host copy failed verification.' }
 foreach ($file in $files) {
+    if ($null -eq $file.beforeSha256) { continue }
     $saved = Join-Path (Join-Path $backup 'files') $file.path
     $null = New-Item -Path (Split-Path -Parent $saved) -ItemType Directory -Force
     Copy-Item -LiteralPath (Get-Target $file) -Destination $saved

@@ -364,42 +364,44 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
       </div>
       {selectedSize && (usesVramTarget || (loadedSelected && vramTargetChanged)) ? <div className="native-vram-target">
         {usesVramTarget ? <>
-          <label className="native-choice__label" htmlFor="native-vram-target">{tr("Target (GiB)")}</label>
+          <label className="native-choice__label" htmlFor="native-vram-target">{tr("Startup target (GiB)")}</label>
           <input id="native-vram-target" className="st-input" type="number" inputMode="decimal" min={1} max={vramTargetLimit} step="any"
               value={vramTargetText} disabled={pending || !!active}
               aria-invalid={(vramTargetInvalid && vramTargetText !== '') || undefined} aria-describedby="native-vram-target-hint"
               onChange={event => setVramTargetEdit({ model: selectedSize.id, text: event.target.value, enabled: true })}/>
           <small id="native-vram-target-hint" className="muted">{vramTargetInvalid
               ? tr("Enter a target between 1 and {0} GiB.", [vramTargetLimit])
-              : tr("Sets the live resizing ceiling at model load. Actual VRAM usage can vary.")}</small>
+              : tr("Sets the model’s VRAM budget at load and limits how large the expert cache can grow later. Changing it requires a reload. Actual usage can vary.")}</small>
         </> : null}
         {loadedSelected && vramTargetChanged ? <Btn size="sm" disabled={pending || !!active || vramTargetInvalid} onClick={() => void load()}>{tr("Reload model")}</Btn> : null}
       </div> : null}
       {usesVramTarget && loadedSelected && liveVram?.supported ? <div className="native-vram-target">
         <label className="native-choice__label" htmlFor="native-live-vram-target">{tr("Live target (GiB)")}</label>
         <input id="native-live-vram-target" className="st-input" type="number" inputMode="decimal" min={0} max={loadedSelected.vramTargetGiB ?? undefined} step="any"
-            value={liveTargetText} disabled={pending || liveVram.pendingGiB !== null}
+            value={liveTargetText} disabled={pending || liveVram.pendingGiB !== null} aria-describedby="native-live-vram-hint"
             onChange={event => setLiveTargetEdit({ instance: loadedSelected.id, text: event.target.value })}/>
         <Btn size="sm" disabled={pending || !liveTargetValid || liveVram.pendingGiB !== null} onClick={() => void perform(async () => {
             await nativeAction(`instances/${loadedSelected.id}/vram`, { targetGiB: liveTargetGiB });
             setLiveTargetEdit(null);
         })}>{tr("Apply live target")}</Btn>
         {liveVram.recheckSupported ? <Btn size="sm" icon="refresh" disabled={pending || liveVram.pendingGiB !== null}
-            title="Check available VRAM when idle and grow the expert cache toward the loaded model’s maximum target."
+            title="When idle, check free GPU memory and try to grow the expert cache back toward its startup capacity."
             onClick={() => void perform(async () => {
                 await nativeAction(`instances/${loadedSelected.id}/vram`, { recheck: true });
                 setLiveTargetEdit(null);
             })}>{tr("Recheck VRAM")}</Btn> : null}
-        <small className="muted" role="status">{liveVram.pendingGiB !== null
-            ? tr("Queued until this model’s requests finish.")
+        <small id="native-live-vram-hint" className="muted" role="status">{liveVram.pendingGiB !== null
+            ? tr("Queued. Active requests finish first and new requests wait for the adjustment.")
             : liveVram.error ?? (liveVram.recheckResult ? tr({
                 grew: "The expert cache grew.",
                 full: "The expert cache is already at its capacity for this load.",
                 'no-room': "There is not enough free VRAM to grow the expert cache.",
                 unavailable: "The current free VRAM could not be read.",
             }[liveVram.recheckResult]) : liveVram.source === 'pressure'
-                ? tr("GPU pressure requested the smallest expert cache. Set a live target to grow it again.")
-                : tr("Use 0 to release as much expert cache as possible. The model stays loaded."))}
+                ? (liveVram.recheckSupported
+                    ? tr("GPU pressure shrank the expert cache. Use Recheck VRAM when other apps release memory.")
+                    : tr("GPU pressure shrank the expert cache. Apply a higher live target to try growing it again."))
+                : tr("Apply a temporary VRAM target without reloading. Use 0 to shrink the expert cache as far as it can go. The model and its context stay loaded."))}
             {liveVram.reserveMet === false && liveVram.freeAfterMiB !== null ? <> {tr("The engine could free only {0} GiB.", [(liveVram.freeAfterMiB / 1024).toFixed(1)])}</> : null}
         </small>
       </div> : usesVramTarget && loadedSelected?.vramTargetGiB != null && loadedSelected.metrics ? <p className="small muted">{tr("This load has no elastic expert cache available for live resizing.")}</p> : null}

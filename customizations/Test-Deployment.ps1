@@ -20,6 +20,7 @@ foreach ($file in @('BUNDLE.json') + @($manifest.context.files.path) + @($manife
     Copy-Item -LiteralPath (Join-Path $OriginalHarness $file) -Destination $destination
 }
 foreach ($file in $manifest.api.files) {
+    if ($null -eq $file.beforeSha256) { continue }
     $destination = Join-Path (Join-Path $install $file.root) $file.path
     $null = New-Item -Path (Split-Path -Parent $destination) -ItemType Directory -Force
     Copy-Item -LiteralPath (Join-Path $OriginalControl $file.path) -Destination $destination
