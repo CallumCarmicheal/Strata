@@ -1,3 +1,25 @@
+# Strata CRC
+
+The `crc` branch adds Windows desktop and local API features to Strata `v0.2.44`. Custom desktop builds display `v0.2.44-crc`.
+
+### Qwen4 API and model controls
+
+- **Native MP4 on Windows NVIDIA.** Send a base64 MP4 as a `video_url` part to `POST /v1/chat/completions`. The GPU vision reader encodes timestamped frame pairs at 2 fps. The API reads the video track and accepts up to two clips per request, each up to 16 seconds and 16 MiB. Both the desktop API and headless server advertise `video` in `GET /v1/models` when enabled. [Build and enable native MP4](customizations/README.md#native-mp4-for-a-headless-qwen4-api)
+- **Concurrent Qwen4 requests.** Supported CUDA GGUF models have configurable request slots, each with its own context limit.
+- **Startup VRAM target.** Set **Computer use → Max VRAM target** to budget GPU memory when the model loads. That load establishes the expert cache’s maximum size. If the first Windows CUDA allocation overshoots, the engine retries with a smaller cache.
+- **Apply live target.** Enter a temporary budget to shrink or grow the expert cache without reloading. Use `0` to release as much of the cache as possible. The model and its context stay loaded.
+- **Recheck VRAM.** After another app frees GPU memory, measure headroom again and grow the cache toward its startup capacity. The check budgets to leave 2 GiB free. Strata can also shrink the cache when free VRAM is low. Active requests finish first and incoming requests queue during a resize.
+- **Serving and custom model fixes.** The API reports prompt progress per request slot and whether reasoning can be disabled. Unloading cancels requests on that model. The desktop app can reuse prepared custom GGUF files from an existing library.
+
+### Chat and desktop
+
+- **Persistent message protection.** Pin existing messages or protect a new message with the composer toggle or `/nocompact`. Protected originals survive compaction, and the protected-message panel shows estimated token usage.
+- **Compaction history.** Follow summaries as they’re written in the Compaction sidebar and open earlier summaries from markers in the chat.
+- **Separate browser window.** Detach the visual browser while the embedded preview stays live. Both views use the same Chrome session, tabs, and cookies.
+- **Pictures, memories, and tools.** The fixed per-message picture count cap is removed. Manage saved memories by folder on the Memories page, or set the file tools to read-only in Settings.
+
+[Build, deployment, and rollback guide](customizations/README.md)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
@@ -9,7 +31,7 @@
 <p align="center">Chat, code and work with images, locally.</p>
 
 <p align="center">
-  <a href="#crc-fork">CRC fork</a> · <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
+  <a href="#strata-crc">CRC fork</a> · <a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
   <a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
   <a href="#help">Help</a> · <a href="#support-strata">Support</a>
 </p>
@@ -24,18 +46,6 @@
 <p align="center"><sub><b>English</b> · <a href="docs/lang/README.zh-CN.md">简体中文</a> · <a href="docs/lang/README.ja.md">日本語</a> · <a href="docs/lang/README.de.md">Deutsch</a> · <a href="docs/lang/README.fr.md">Français</a> · <a href="docs/lang/README.es.md">Español</a> · <a href="docs/lang/README.pt-BR.md">Português</a> · <a href="docs/lang/README.pl.md">Polski</a></sub></p>
 
 **Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
-
-## CRC fork
-
-The `crc` branch adds Windows desktop and local API features on top of Strata `v0.2.44`. Custom desktop builds display `v0.2.44-crc`.
-
-- **Native MP4 input for Qwen4 GGUF on NVIDIA.** A custom headless server accepts inline base64 MP4 as a `video_url` part on `POST /v1/chat/completions`. The GPU vision reader encodes temporal frame pairs with timestamps. The API accepts up to two clips per request, each up to 16 MiB and 16 seconds, and samples at two frames per second. It reads the video track. [Headless build and API setup](customizations/README.md#native-mp4-for-a-headless-qwen4-api)
-- **Concurrent Qwen4 requests and live VRAM targets.** Supported CUDA GGUF models have configurable request slots, each with its own context limit. Set a maximum VRAM target at load, then resize the expert cache while idle. New requests wait during a resize. Windows CUDA retries a smaller cache if the first allocation exceeds its VRAM budget.
-- **Protected messages and compaction history.** Pin messages from the composer, with `/nocompact`, or from an existing chat. Review protected messages and see which parts of the conversation were summarized.
-- **Desktop controls.** Open the visual browser in its own window while keeping the embedded preview live. Inspect memory use, choose read-only file access, and unload a model even when clients have active requests.
-- **API and custom model fixes.** The model server reports prompt progress per request slot and advertises when reasoning can be disabled. The desktop app can reuse prepared custom GGUF files from your existing library.
-
-[Build, deployment, and rollback guide](customizations/README.md)
 
 ## Models
 
