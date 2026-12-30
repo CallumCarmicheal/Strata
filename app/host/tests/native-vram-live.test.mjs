@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createLiveVram } from '../server/native-vram-live.mjs';
+import { createLiveVram, supportsVramRecheck } from '../server/native-vram-live.mjs';
 
 const card={index:0,vram_gb:24};
 function metrics(free){
@@ -46,4 +46,33 @@ test('pressure queues shedding once, ignores a cleared condition and does not gr
  assert.equal(live.state().reserveMet,false);
  live.poll(metrics(10000));
  assert.equal(calls.length,2);
+});
+
+test('a recheck grows toward the load ceiling after pressure, with one operation pending',async()=>{
+ const calls=[];
+ const live=createLiveVram({maxGiB:14.5,card,changed:()=>{},resize:async body=>{
+  calls.push(body);
+  if(calls.length===1)return {status:'ok',vram_free_mib:16000};
+  if(calls.length===2)return {status:'skipped',reason:'not enough free VRAM'};
+  return {status:'ok',grew:true,vram_free_mib:2700,expert_slots:1500,expert_slots_full:2038};
+ }});
+ assert.equal(supportsVramRecheck(metrics(5120)),false);
+ const ready=metrics(5120);
+ ready.engine.vram_grow_only=1;
+ assert.equal(supportsVramRecheck(ready),true);
+ live.poll(metrics(1500));
+ await settle();
+ assert.equal(live.state().appliedGiB,0);
+ live.request(undefined,true);
+ assert.equal(live.state().pendingGiB,14.5);
+ assert.throws(()=>live.request(undefined,true),/already queued/);
+ await settle();
+ assert.equal(live.state().recheckResult,'no-room');
+ assert.equal(live.state().appliedGiB,0);
+ live.request(undefined,true);
+ await settle();
+ assert.deepEqual(calls[2],{reserve_mib:9728,wait_for_idle:true,grow_only:true});
+ assert.equal(live.state().appliedGiB,14.5);
+ assert.equal(live.state().recheckResult,'grew');
+ assert.equal(live.state().reserveMet,null);
 });

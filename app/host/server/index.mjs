@@ -1518,7 +1518,10 @@ async function api(req, res, path, method, url) {
   const nativeInstance=/^\/api\/native\/instances\/([a-z0-9-]+)\/(unload|default)$/.exec(path);
   if(nativeInstance&&method==='POST')return json(res,200,nativeInstance[2]==='unload'?await native.unload(nativeInstance[1],{cancelActive:true}):native.setDefault(nativeInstance[1]));
   const nativeVram=/^\/api\/native\/instances\/([a-z0-9-]+)\/vram$/.exec(path);
-  if(nativeVram&&method==='POST')return json(res,202,native.setLiveVramTarget(nativeVram[1],(await readBody(req))?.targetGiB));
+  if(nativeVram&&method==='POST'){
+   const body=await readBody(req);
+   return json(res,202,native.setLiveVramTarget(nativeVram[1],body?.targetGiB,body?.recheck));
+  }
   const nativeSettings=/^\/api\/native\/models\/([a-z0-9_.-]+)\/settings$/.exec(path);
   /* Expert mode shows what will actually run: the saved tuning's values come with the settings (null when none applies or unreadable). */
   if(nativeSettings&&method==='GET'){const settings=native.settings(nativeSettings[1]);let tuned=null;try{const t=await native.tuneEffective({model:nativeSettings[1],resourceProfile:url.searchParams.get('resourceProfile')||undefined,vision:url.searchParams.get('vision')||undefined});tuned=t.applied?t:null;}catch{tuned=null;}return json(res,200,{...settings,tuned,hints:await native.settingsHints?.(nativeSettings[1])});}

@@ -21841,7 +21841,7 @@ int main(int argc, char** argv) {
                         "mtp_max=%d lookup=%d vram_free_mib=%lld cvec=%s arena_mib=%lld pool_workers=%d pcie_frac=%.2f "
                         "spec_min_p=%.2f conversation_cache_mib=%lld conversation_cache_slots=%d "
                         "conversation_cache_min_free_mib=%lld conversation_cache_min_tokens=%lld "
-                        "tail_role_token=%lld vram_elastic=%d token_mask=2 native_video=1 "
+                        "tail_role_token=%lld vram_elastic=%d token_mask=2 native_video=1 vram_grow_only=1 "
 #ifdef STRATA_WITH_LOOP
                         "prefill_cap=%lld prefill_stages=%d stream_all_min=%lld prefill_pipe=%g%s%s engine=" STRATA_VERSION "\n",
 #else
@@ -22284,7 +22284,8 @@ int main(int argc, char** argv) {
         };
         auto vram_command = [&](const std::string& cmd, std::string& e) -> bool {
             // Grammar (back-compat kept): `VRAM` = every card to start reserve; `VRAM <reserve_mib>` = every card;
-            // `VRAM <reserve_mib> <dev>` = ONE card only (CUDA device id).
+            // `VRAM <reserve_mib> <dev>` = one card (CUDA device id).
+            // `VRAM GROW <reserve_mib> <growth_mib>` can only grow the single card's cache.
             std::vector<std::string> tk;
             { std::string t; for (char ch : (cmd.size() > 4 ? cmd.substr(4) : std::string()))
                   if (ch == ' ' || ch == '\t') { if (!t.empty()) { tk.push_back(t); t.clear(); } } else t += ch;
@@ -22296,12 +22297,18 @@ int main(int argc, char** argv) {
             };
             long long reserve = o.vram_reserve_mib;
             int dev_sel = -1;
+            int64_t growth_mib = -1;
             if (tk.empty()) { /* bare: start reserve, every card */ }
             else if (tk.size() == 1 && is_nonneg_int(tk[0])) { reserve = std::strtoll(tk[0].c_str(), nullptr, 10); }
             else if (tk.size() == 2 && is_nonneg_int(tk[0]) && is_nonneg_int(tk[1])) {
                 reserve = std::strtoll(tk[0].c_str(), nullptr, 10);
                 dev_sel = (int) std::strtoll(tk[1].c_str(), nullptr, 10);
-            } else { e = "expected: VRAM [reserve_mib] [dev]"; return false; }
+            } else if (tk.size() == 3 && tk[0] == "GROW" && is_nonneg_int(tk[1]) && is_nonneg_int(tk[2])) {
+                if (!stages.empty()) { e = "VRAM GROW requires one GPU"; return false; }
+                reserve = std::strtoll(tk[1].c_str(), nullptr, 10);
+                growth_mib = std::strtoll(tk[2].c_str(), nullptr, 10);
+                if (reserve > INT32_MAX || growth_mib > INT32_MAX) { e = "VRAM GROW budget is too large"; return false; }
+            } else { e = "expected: VRAM [reserve_mib] [dev] or VRAM GROW <reserve_mib> <growth_mib>"; return false; }
             if (!xcache.segmented()) {
                 e = "VRAM needs an engine started with --vram-elastic (NVIDIA GPU, --serve)";
                 return false;
@@ -22341,7 +22348,7 @@ int main(int argc, char** argv) {
                 size_t fb = 0, tb = 0;
                 cudaMemGetInfo(&fb, &tb);
                 const int64_t mapped = cd.c->mapped_bytes();
-                if ((int64_t) fb < want_free) {
+                if ((int64_t) fb < want_free && growth_mib < 0) {
                     const int64_t floor_slots = std::min<int64_t>(cd.c->full_slots(),
                         g_lend_keep + (cd.part != nullptr && cd.part->first >= 0 ? part_slots(*cd.part, 256) : 0));
                     const int64_t floor_b = cd.c->bytes_of(floor_slots);
@@ -22384,9 +22391,12 @@ int main(int argc, char** argv) {
                     const bool shrunk = cd.c->shrink(keep, e);
                     strata::core::evict_slots_past(host_res, cd.c->slots(), cd.lo, cd.hi, g.n_expert, vram_evicted);
                     if (!shrunk) { relend(); res_upload(); return false; }
-                } else if (mapped < cd.c->full_bytes()) {
+                } else if ((int64_t) fb > want_free && mapped < cd.c->full_bytes()) {
+                    int64_t room = (int64_t) fb - want_free;
+                    if (growth_mib >= 0) room = std::min(room, growth_mib << 20);
+                    if (room == 0) continue;
                     std::string gerr;
-                    if (!cd.c->grow(mapped + ((int64_t) fb - want_free), gerr)) note = " (" + gerr + ")";
+                    if (!cd.c->grow(mapped + room, gerr)) note = " (" + gerr + ")";
                     const int64_t live = cd.c->slots();
                     std::vector<std::pair<int32_t, int32_t>> keep_out;
                     std::vector<int32_t> restored_backups;

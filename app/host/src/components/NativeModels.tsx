@@ -384,9 +384,20 @@ export function NativeModels({ onOtherModels, onReady, onImport, onConnectEngine
             await nativeAction(`instances/${loadedSelected.id}/vram`, { targetGiB: liveTargetGiB });
             setLiveTargetEdit(null);
         })}>{tr("Apply live target")}</Btn>
+        {liveVram.recheckSupported ? <Btn size="sm" icon="refresh" disabled={pending || liveVram.pendingGiB !== null}
+            title="Check available VRAM when idle and grow the expert cache toward the loaded model’s maximum target."
+            onClick={() => void perform(async () => {
+                await nativeAction(`instances/${loadedSelected.id}/vram`, { recheck: true });
+                setLiveTargetEdit(null);
+            })}>{tr("Recheck VRAM")}</Btn> : null}
         <small className="muted" role="status">{liveVram.pendingGiB !== null
             ? tr("Queued until this model’s requests finish.")
-            : liveVram.error ?? (liveVram.source === 'pressure'
+            : liveVram.error ?? (liveVram.recheckResult ? tr({
+                grew: "The expert cache grew.",
+                full: "The expert cache is already at its capacity for this load.",
+                'no-room': "There is not enough free VRAM to grow the expert cache.",
+                unavailable: "The current free VRAM could not be read.",
+            }[liveVram.recheckResult]) : liveVram.source === 'pressure'
                 ? tr("GPU pressure requested the smallest expert cache. Set a live target to grow it again.")
                 : tr("Use 0 to release as much expert cache as possible. The model stays loaded."))}
             {liveVram.reserveMet === false && liveVram.freeAfterMiB !== null ? <> {tr("The engine could free only {0} GiB.", [(liveVram.freeAfterMiB / 1024).toFixed(1)])}</> : null}

@@ -1666,11 +1666,13 @@ class StrataEngine:
         finally:
             ctl.release()
 
-    def vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None) -> dict:
+    def vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None,
+             growth_mib: int | None = None) -> dict:
         with self._exclusive_control():
-            return self._vram(reserve_mib, timeout, device)
+            return self._vram(reserve_mib, timeout, device, growth_mib)
 
-    def _vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None) -> dict:
+    def _vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None,
+              growth_mib: int | None = None) -> dict:
         """#533: `VRAM <reserve_mib>` between requests (the caller holds the service's FIFO): the engine shrinks its
         expert cache until that much VRAM is free, or grows it back when more is free; None: back to the reserve it
         started with.  -> the engine's figures (expert_slots, expert_cache_mib, vram_free_mib, ...); raises ValueError
@@ -1679,7 +1681,10 @@ class StrataEngine:
             raise EngineDied("the engine is not running")
         if device is not None and reserve_mib is None:   # per-GPU (#533): a device only makes sense with an explicit reserve.
             raise ValueError("VRAM with a device needs an explicit reserve_mib")
-        cmd = "VRAM" + ("" if reserve_mib is None else f" {int(reserve_mib)}" + (f" {int(device)}" if device is not None else ""))
+        if growth_mib is not None:
+            cmd = f"VRAM GROW {int(reserve_mib)} {int(growth_mib)}"
+        else:
+            cmd = "VRAM" + ("" if reserve_mib is None else f" {int(reserve_mib)}" + (f" {int(device)}" if device is not None else ""))
         self.proc.stdin.write(cmd + "\n")
         self.proc.stdin.flush()
         deadline = time.time() + timeout
@@ -6665,7 +6670,7 @@ class Service:
 
     vram_wait_s = 300.0                                  # #533: how long POST /v1/vram waits for a running request
 
-    def vram_when_idle(self, reserve_mib, device=None, below_free_mib=None):
+    def vram_when_idle(self, reserve_mib, device=None, below_free_mib=None, grow_only=False):
         """Hold new HTTP inference calls until the active admissions finish and the resize decision is made."""
         with self.admission_changed:
             if self.draining or self.vram_resizing:
@@ -6682,13 +6687,15 @@ class Service:
                     return {"status": "skipped", "reason": "VRAM reading unavailable"}
                 if free_mib > below_free_mib:
                     return {"status": "skipped", "reason": "GPU pressure cleared", "vram_free_mib": free_mib}
+            if grow_only:
+                return self.vram(reserve_mib, device, grow_only=True)
             return self.vram(reserve_mib, device)
         finally:
             with self.admission_changed:
                 self.vram_resizing = False
                 self.admission_changed.notify_all()
 
-    def vram(self, reserve_mib: int | None, device: int | None = None) -> dict:
+    def vram(self, reserve_mib: int | None, device: int | None = None, *, grow_only=False) -> dict:
         """#533, POST /v1/vram: keep `reserve_mib` of VRAM free for other programs (None: the reserve the engine
         started with), applied between requests - a request that is running finishes first (up to wait_s).  Only an
         engine started with --vram-elastic (the config's "vram_elastic": true) can do it; it never resizes on its own.
@@ -6706,6 +6713,8 @@ class Service:
         if ctl is not None:
             self.engine._ctl_held = True                 # engine.vram() below must not wait for the lines this call holds
         try:
+            if grow_only:
+                return self._recheck_vram(reserve_mib)
             if not self.loaded():
                 self.vram_reserve, self.vram_reserve_asked = reserve_mib, True
                 return {"status": "not loaded", "reserve_mib": reserve_mib,
@@ -6721,6 +6730,23 @@ class Service:
                 self.engine._ctl_held = False
                 ctl.release()
             self.fifo.release()
+
+    def _recheck_vram(self, reserve_mib) -> dict:
+        """Use the whole card's current headroom to cap a grow in the engine's existing cache."""
+        info = getattr(self.engine, "info", None) or {}
+        if not self.loaded() or str(info.get("vram_grow_only")) != "1":
+            raise ValueError("this loaded engine cannot recheck the VRAM budget")
+        free_mib = self.free_vram_mib()
+        if free_mib is None:
+            return {"status": "skipped", "reason": "VRAM reading unavailable"}
+        keep_free_mib = 2048
+        if free_mib <= keep_free_mib:
+            return {"status": "skipped", "reason": "not enough free VRAM", "vram_free_mib": free_mib}
+        before = info.get("expert_slots")
+        out = self.engine.vram(keep_free_mib, growth_mib=free_mib - keep_free_mib)
+        self.vram_reserve, self.vram_reserve_asked = reserve_mib, True
+        after = out.get("expert_slots")
+        return {"status": "ok", **out, "grew": type(before) is int and type(after) is int and after > before}
 
     def _say_died(self, e: Exception) -> None:
         """The server window's line for an engine that died (or was ended, #481) in the middle of a request."""
@@ -10285,12 +10311,18 @@ def make_handler(svc: Service):
                         raise ValueError("device needs an explicit reserve_mib to free")
                     wait = req.get("wait_for_idle", False)
                     threshold = req.get("below_free_mib")
+                    grow_only = req.get("grow_only", False)
                     if not isinstance(wait, bool):
                         raise ValueError("wait_for_idle: true or false")
+                    if not isinstance(grow_only, bool) or (grow_only and (not wait or d is not None or threshold is not None or r is None)):
+                        raise ValueError("grow_only requires wait_for_idle and an explicit reserve_mib on the primary GPU")
                     if threshold is not None and (not wait or type(threshold) is not int or threshold < 0 or r is None or r <= threshold or d is not None):
                         raise ValueError("below_free_mib requires wait_for_idle and a larger explicit reserve_mib on the primary GPU")
                     try:
-                        self._json(200, svc.vram_when_idle(r, d, threshold) if wait else svc.vram(r, d))
+                        if grow_only:
+                            self._json(200, svc.vram_when_idle(r, grow_only=True))
+                        else:
+                            self._json(200, svc.vram_when_idle(r, d, threshold) if wait else svc.vram(r, d))
                     except EngineDied as e:
                         self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     return

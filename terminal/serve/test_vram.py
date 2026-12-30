@@ -21,10 +21,10 @@ class VramEngine(ResidentEngine):
     start's (700 MiB)."""
     def __init__(self, tok, elastic=True):
         super().__init__(tok)
-        self.elastic, self.calls, self.devices = elastic, [], []
+        self.elastic, self.calls, self.devices, self.growth = elastic, [], [], []
         self.info["vram_elastic"] = int(elastic)          # the Strata engine's INFO line says it (0: VRAM is refused with the reason)
 
-    def vram(self, reserve_mib, timeout=120.0, device=None):
+    def vram(self, reserve_mib, timeout=120.0, device=None, growth_mib=None):
         self.calls.append(reserve_mib)
         self.devices.append(device)
         if not self.elastic:
@@ -34,6 +34,10 @@ class VramEngine(ResidentEngine):
                "expert_cache_full_mib": 6000, "vram_free_mib": r, "prompt_chunk": 4096}
         if device is not None:
             out["device"] = device
+        if growth_mib is not None:
+            self.growth.append(growth_mib)
+            out["expert_slots"] = min(4000, self.info["expert_slots"] + growth_mib)
+            self.info["expert_slots"] = out["expert_slots"]
         self.info["vram"] = out
         return out
 
@@ -73,6 +77,11 @@ class EngineCommand(unittest.TestCase):
         self.assertEqual(out["expert_slots"], 900)
         self.assertEqual(out["expert_cache_mib"], 1536)
         self.assertEqual(out["device"], 1)
+
+    def test_the_grow_only_command(self):
+        e = self.engine(["VRAM reserve_mib=2048 expert_slots=1200 expert_slots_full=4000\n"])
+        self.assertEqual(e.vram(2048, growth_mib=3072)["expert_slots"], 1200)
+        self.assertEqual(e.proc.stdin.getvalue(), "VRAM GROW 2048 3072\n")
 
     def test_a_negative_card_entry_is_dropped(self):
         e = self.engine(["VRAM reserve_mib=2048 expert_slots=900 cards=-1:3800:180|1:1536:980\n"])
@@ -201,6 +210,34 @@ class Route(unittest.TestCase):
         finally:
             self.svc.release_inference()
         self.assertEqual(self.engine.calls, [])
+
+    def test_recheck_grows_from_fresh_headroom_after_admission_drains(self):
+        self.engine.loaded = True
+        self.engine.info.update(vram_grow_only=1, expert_slots=1000)
+        request = {"reserve_mib": 9728, "wait_for_idle": True, "grow_only": True}
+        with mock.patch.object(self.svc, "free_vram_mib", return_value=5120) as sample:
+            self.assertTrue(self.svc.reserve_inference())
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                resize = pool.submit(self.request, "/v1/vram", request)
+                try:
+                    deadline = time.monotonic() + 2
+                    while not self.svc.vram_resizing and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(self.svc.vram_resizing)
+                    sample.assert_not_called()
+                finally:
+                    self.svc.release_inference()
+                code, result = resize.result(timeout=3)
+            sample.assert_called_once_with()
+        self.assertEqual(code, 200, result)
+        self.assertTrue(result["grew"])
+        self.assertEqual(self.engine.calls, [2048])
+        self.assertEqual(self.engine.growth, [3072])
+        self.assertEqual(self.svc.vram_reserve, 9728)
+        with mock.patch.object(self.svc, "free_vram_mib", return_value=1600):
+            self.assertEqual(self.request("/v1/vram", request)[1]["status"], "skipped")
+        self.assertEqual(self.engine.calls, [2048])
+        self.assertEqual(self.request("/v1/vram", {**request, "wait_for_idle": False})[0], 400)
 
     def test_idle_resize_error_reopens_admission(self):
         self.engine.loaded, self.engine.elastic = True, False
