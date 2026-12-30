@@ -18,7 +18,9 @@ The `crc` branch adds Windows desktop and local API features to Strata `v0.2.44`
 - **Separate browser window.** Detach the visual browser while the embedded preview stays live. Both views use the same Chrome session, tabs, and cookies.
 - **Pictures, memories, and tools.** The fixed per-message picture count cap is removed. Manage saved memories by folder on the Memories page, or set the file tools to read-only in Settings.
 
-[Build, deployment, and rollback guide](customizations/README.md)
+[Windows preview install and rollback](customizations/preview/README.md) · [Build and deployment guide](customizations/README.md)
+
+<hr />
 
 <p align="center">
   <picture>
