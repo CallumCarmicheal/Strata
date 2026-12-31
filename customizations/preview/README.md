@@ -2,7 +2,7 @@
 
 This patch kit supports an existing **Strata v0.2.47 Windows x64** installation and a prepared **Qwen4 GGUF** model. The binaries target NVIDIA **SM 8.6**.
 
-The preview adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.47 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
+The preview adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, the classic Models layout, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.47 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
 
 The preview UI uses system fonts.
 

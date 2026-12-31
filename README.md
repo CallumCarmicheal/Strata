@@ -2,6 +2,8 @@
 
 The `crc` branch adds Windows desktop and local API features to Strata `v0.2.47`. Custom desktop builds display `v0.2.47-crc`.
 
+The [v0.2.47 Windows preview](https://github.com/CallumCarmicheal/Strata/releases/tag/v0.2.47-crc-preview.1) includes the host, API, and Qwen4 engine patches for NVIDIA SM 8.6. It applies to an existing Strata v0.2.47 Windows x64 installation. The release includes the ZIP checksum and instructions for installing and rolling back.
+
 ### Qwen4 API and model controls
 
 - **Native MP4 on Windows NVIDIA.** Send a base64 MP4 as a `video_url` part to `POST /v1/chat/completions`. The GPU vision reader encodes timestamped frame pairs at 2 fps. The API reads the video track and accepts up to two clips per request, each up to 16 seconds and 16 MiB. Both the desktop API and headless server advertise `video` in `GET /v1/models` when enabled. [Build and enable native MP4](customizations/README.md#native-mp4-for-a-headless-qwen4-api)
@@ -13,9 +15,8 @@ The `crc` branch adds Windows desktop and local API features to Strata `v0.2.47`
 
 ### Chat and desktop
 
-- **Classic Models layout.** Select **View classic layout** to return to the inline loading controls. Use **View new layout** to switch back. Strata remembers your choice.
-
-- **Persistent message protection.** Pin existing messages or protect a new message with the composer toggle or `/nocompact`. Protected originals survive compaction, and the protected-message panel shows estimated token usage.
+- **Classic Models layout.** Select **View classic layout** to return to the inline loading controls. Use **View new layout** to switch back. Strata remembers your choice and asks before leaving unsaved model settings.
+- **Persistent message protection.** Pin existing messages or protect a new message with the composer toggle or `/nocompact`. Protected originals survive compaction, overflow recovery, and restarts. Pinning a previously compacted message restores its original text when the session log still holds it. The protected-message panel shows estimated token usage.
 - **Compaction history.** Follow summaries as they’re written in the Compaction sidebar and open earlier summaries from markers in the chat.
 - **Separate browser window.** Detach the visual browser while the embedded preview stays live. Both views use the same Chrome session, tabs, and cookies.
 - **Pictures, memories, and tools.** The fixed per-message picture count cap is removed. Manage saved memories by folder on the Memories page, or set the file tools to read-only in Settings.
