@@ -101,7 +101,7 @@ export function ModelDiscover({ native, families, pending, multiple, onLoad, onU
       action === 'resume' ? (amount ? tr('Resume · {0}', [amount]) : tr('Resume')) :
       action === 'download' ? (amount ? tr('Download · {0}', [amount]) : tr('Review download')) :
       action === 'unsupported' ? tr('Review GPU settings') : tr(modelActionText(action));
-    const blocked = instance ? inUse(instance) : action === 'load' && !multiple && working;
+    const blocked = instance ? instance.status === 'unloading' : action === 'load' && !multiple && working;
     const status = instance?.status === 'ready' ? tr(instanceReady(instance) ? 'Running' : 'Status unavailable') : action === 'load' ? tr(version.custom ? 'Local files' : 'Downloaded') :
       instance ? null :
       saved ? tr('Needs attention') : version.files_on_disk ? tr('On disk') : null;

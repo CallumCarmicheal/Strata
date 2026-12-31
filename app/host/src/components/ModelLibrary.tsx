@@ -215,7 +215,7 @@ export function ModelLibrary({ native, families, pending, multiple, remoteChat, 
                     disabled={busy || !native.available || (instance ? inUse(instance) : loadBusy)}
                     aria-label={tr('Benchmark {0}', [label])} onClick={() => onBenchmark(entry)}>{tr('Benchmark')}</Btn>}
                 {progress ? <Btn icon="refresh" aria-busy disabled aria-label={progress + ' · ' + label}>{progress}</Btn>
-                 : instance ? <Btn disabled={busy || inUse(instance)} aria-label={tr('Unload {0}', [label])}
+                 : instance ? <Btn disabled={busy || instance.status === 'unloading'} aria-label={tr('Unload {0}', [label])}
                     onClick={() => onInstance('instances/' + instance.id + '/unload')}>{tr('Unload')}</Btn>
                  : action === 'load' ? <Btn variant={pick ? "primary" : "secondary"} icon="play" disabled={busy || !native.available || loadBusy}
                     aria-label={tr('Load {0}', [label])} onClick={() => onLoad(entry)}>{tr('Load')}</Btn>
