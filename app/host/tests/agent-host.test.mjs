@@ -108,9 +108,9 @@ test('the running host admits the slash-modified prompt verbatim and manages its
   const exact = 'SCRIPT:echo knowledge\n  # Knowledge base\n  With leading and trailing spaces.  \n';
   const { text: message, protectContext } = parseContextProtection('/nocompact\n' + exact, false);
   assert.equal(message, exact);
-  const frames = await s.host.chat({ sessionId, message, protectContext, remoteModel: s.remoteModel });
-  const requestId = frames.find(f => f.type === 'start' && f.agent)?.requestId;
-  assert.ok(requestId?.startsWith('strata-protected-'), JSON.stringify(frames));
+  const requestId = 'req_context-protection';
+  const frames = await s.host.chat({ sessionId, requestId, message, protectContext, remoteModel: s.remoteModel });
+  assert.equal(frames.find(f => f.type === 'start' && f.agent)?.requestId, requestId, JSON.stringify(frames));
   const content = JSON.parse(s.worker.requests.findLast(request => request.directive === 'echo').raw).messages
     .filter(row => row.role === 'user').map(row => row.content);
   assert.ok(content.some(text => text === exact || Array.isArray(text) && text.map(item => item.text).join('') === exact));
