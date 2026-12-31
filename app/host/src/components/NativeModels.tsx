@@ -472,7 +472,7 @@ export function NativeModels({ onOtherModels, onImport }: {
         ...(splitValue !== 'auto' ? {layerSplit: splitValue} : {}),
         loadAfter: false, multiple: expert && multiple,
     };
-    const downloadValues = { ...values, ...(draftingChoices ? { drafting } : {}), ...((isLingSelected || (isQ4Selected && qwen4MtpReady(selectedSize?.model, undefined, selectedSize?.qwen4?.backend))) && lingMtp !== 'auto' ? (isQ4Selected && q4Dflash2Ready && lingMtp === 'dflash2' ? { drafting: 'dflash2' } : { mtp: lingMtp }) : {}), ...(q4LoopReady && q4Loop === 'on' ? { loop: 'on' } : {}), ...(q4PleOptions.length ? { ple: q4Ple } : {}), ...(isLingSelected && lingSkip === 'medium' ? { ling_skip: lingSkip } : {}), vision: selectedSize?.images && vision !== 'no' ? 'yes' : 'no', loadVision: selectedSize?.images ? vision : 'no', ...(noReader ? { visionUnavailable: true } : {}), ...(contextPicked ? { contextChosen: true } : {}) };
+    const downloadValues = { ...values, ...(vramTargetLimit > 0 ? { vramTargetGiB } : {}), ...(draftingChoices ? { drafting } : {}), ...((isLingSelected || (isQ4Selected && qwen4MtpReady(selectedSize?.model, undefined, selectedSize?.qwen4?.backend))) && lingMtp !== 'auto' ? (isQ4Selected && q4Dflash2Ready && lingMtp === 'dflash2' ? { drafting: 'dflash2' } : { mtp: lingMtp }) : {}), ...(q4LoopReady && q4Loop === 'on' ? { loop: 'on' } : {}), ...(q4PleOptions.length ? { ple: q4Ple } : {}), ...(isLingSelected && lingSkip === 'medium' ? { ling_skip: lingSkip } : {}), vision: selectedSize?.images && vision !== 'no' ? 'yes' : 'no', loadVision: selectedSize?.images ? vision : 'no', ...(noReader ? { visionUnavailable: true } : {}), ...(contextPicked ? { contextChosen: true } : {}) };
     function openingVersion(groups: typeof families) {
         if (!native) return;
         const versions = groups.flatMap(group => group.sizes);
@@ -969,11 +969,7 @@ export function NativeModels({ onOtherModels, onImport }: {
         trackInstall(result, selectedSize);
     }
     else {
-        const prepareValues = {
-            ...downloadValues,
-            ...(installed?.custom === true || selectedSize.custom === true ? { customModelId: selectedSize.id } : {}),
-            ...(vramTargetLimit > 0 ? { vramTargetGiB } : {}),
-        };
+        const prepareValues = installed?.custom === true || selectedSize.custom === true ? { ...downloadValues, customModelId: selectedSize.id } : downloadValues;
         const planned = await api.post<DownloadPlan>('/api/native/plan', { ...prepareValues, reviewDownload: true });
         const latest = nativeState();
         if (currentSetup.current !== setupKey || !latest || latest.error || latest.checking || quantUnavailable(selectedSize, latest) ||

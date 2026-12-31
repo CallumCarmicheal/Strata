@@ -46,7 +46,7 @@ test('a custom CUDA Qwen4 GGUF exposes concurrency and carries four slots into S
   const model = 'qwen4-35b-a3b-custom-heretic';
   const shape = { component: 'strata-q4-lite', usable: true, engine: { version: '0.1.84', backend: 'cuda' } };
   const f = fixture({ exe: 'component:strata-q4-lite', arch: 'qwen4exp_q4_lite', model_name: model,
-    custom: true, base_model: 'UD-IQ4_XS', parallel: 1 }, { model, shapes: [shape] });
+    custom: true, base_model: 'UD-IQ4_XS', parallel: 1 }, { model, shapes: [shape], gpus: [{ index: 0, vram_gb: 24, vendor: 'nvidia' }] });
   try {
     const gguf = `${f.path}.gguf`;
     writeFileSync(gguf, 'fixture');

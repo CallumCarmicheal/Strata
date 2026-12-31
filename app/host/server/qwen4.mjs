@@ -132,7 +132,7 @@ export function qwen4BuildOfConfig(config) {
     const ggufHit = qwen4AnyGgufBuildOf(shard[1]);
     if (ggufHit) return ggufHit;
   }
-  return /\.gguf$/i.test(file) ? QWEN4_GGUF_BUILD : null;
+  return /\.gguf$/i.test(file) ? (config?.custom === true && qwen4AnyGgufBuildOf(config.base_model)) || QWEN4_GGUF_BUILD : null;
 }
 /** Loop is supported for the build and backend this run config names. */
 export const qwen4LoopReadyFor = (config, table = QWEN4_LOOP_READY) => qwen4LoopReady(qwen4BuildOfConfig(config), config?.backend, table);

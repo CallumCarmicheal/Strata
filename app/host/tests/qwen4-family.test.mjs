@@ -763,7 +763,7 @@ test('parallel requests on the .strata builds (0.2.27): one table in the Python,
   assert.equal(qwen4ParallelFor({ ...cfg, model_name: 'qwen4-35b-a3b-ud-q4_k_xl' }, ON), undefined, 'the GGUF build');
   assert.match(src('server/native-control.mjs'), /isQwen4\(cfg\)&&cfg\.parallel!==undefined\)\{.*const slots=qwen4ParallelFor\(cfg\)/);
   const settings = src('src/components/NativeSettings.tsx');
-  assert.match(settings, /const q4ParallelOffered = ownQuant4 && \(isQwen4GgufBuild\(q4Size\?\.model\) \|\| qwen4ParallelOffered/);
+  assert.match(settings, /q4ParallelChoices = q4GgufParallelChoices \?\? \(ownQuant4 && qwen4ParallelOffered/);
   assert.match(settings, /q4ParallelLocked = q4ParallelOffered && values\.q4_loop === 'on'/);
   assert.match(settings, /f\.id === 'parallel' && q4ParallelOffered/, 'the field is shown for a ready .strata build only (the Qwen4 hidden set otherwise)');
   assert.match(settings, /parallelDefault=\{q4Size\?\.glimmer\?\.parallel \?\? q4Size\?\.dsv41\?\.parallel \?\? q4Size\?\.qwen4\?\.parallel_default\}/, 'the select shows the card\'s measured default until the person picks');

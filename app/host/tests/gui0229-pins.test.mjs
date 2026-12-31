@@ -10,7 +10,7 @@ test('A14: the local inspection decides whether stale settings require a prepara
   assert.match(types, /settings_epoch\?:\{stale:boolean;refresh:boolean;why:string\|null\}/);
   const decision = source('src/lib/load-decision.ts');
   assert.match(page, /loadsAsIs\(installed, choices\)/);
-  assert.match(decision, /installed\.readiness \? installed\.readiness\.action === 'load' : !installed\.settings_epoch\?\.refresh/);
+  assert.match(decision, /installed\.readiness \? installed\.readiness\.action === 'load' : !needsSettingsRefresh\(installed\)/);
   assert.match(page, /'Review files'/);
   assert.doesNotMatch(page, /Prepare again & load/);
 });

@@ -157,6 +157,7 @@ export function NativeSettings({ model, expanded = false, footerTarget, editorSt
     const [revision,setRevision]=useState(0);
     const [hints, setHints] = useState<Record<string, string>>({});   // a field's hint worded for this model (the Drafting size)
     const [switches, setSwitches] = useState<SpeedSwitch[]>([]);   // the speed switches that apply to this model on this PC
+    const [q4GgufParallelChoices, setQ4GgufParallelChoices] = useState<number[]>();
     const [expertFlags, setExpertFlags] = useState<ExpertFlag[]>([]);
     const [flagFilter, setFlagFilter] = useState<'all' | 'modified' | 'opt-in' | 'default' | 'rollback'>('all');
     const [flagLimit, setFlagLimit] = useState(40);
@@ -168,6 +169,7 @@ export function NativeSettings({ model, expanded = false, footerTarget, editorSt
     useEffect(() => {
         let active = true;
         setOriginal('');
+        setQ4GgufParallelChoices(undefined);
         setValues({});
         setText('');
         setMcp('{}');
@@ -180,11 +182,13 @@ export function NativeSettings({ model, expanded = false, footerTarget, editorSt
             hints?: Record<string, string>;
             speedSwitches?: SpeedSwitch[];
             expertFlags?: ExpertFlag[];
+            qwen4GgufParallelChoices?: number[];
         }>(`/api/native/models/${model}/settings`).then(input => {
             if (!active)
                 return;
             setSwitches(input.speedSwitches ?? []);
             setExpertFlags(input.expertFlags ?? []);
+            setQ4GgufParallelChoices(input.qwen4GgufParallelChoices);
             setTuned(input.tuned ?? null);
             setHints(input.hints ?? {});
             const value = nativeSettingsResponse(input);
@@ -318,7 +322,8 @@ export function NativeSettings({ model, expanded = false, footerTarget, editorSt
     const q4MtpReady = !isQwen4 || qwen4MtpReady(q4Size?.model, undefined, q4Size?.qwen4?.backend);        // a .strata build: the engine takes no MTP yet (qwen4_family.STRATA_BUILD_FLAG_READY)
     const q4LoopReady = ownQuant4 && qwen4LoopReady(q4Size?.model, q4Size?.qwen4?.backend);        // Loop (2 steps) per build and backend (qwen4_family.LOOP_READY)
     const q4MtpPaused = q4LoopReady && values.q4_loop === 'on' && (isQwen4GgufBuild(q4Size?.model) || q4Size?.qwen4?.backend !== 'metal');
-    const q4ParallelOffered = ownQuant4 && (isQwen4GgufBuild(q4Size?.model) || qwen4ParallelOffered(q4Size?.model, q4Size?.qwen4?.backend));        // Concurrent requests: a .strata build on the standalone host, (the engine takes --parallel since 0.2.27)
+    const q4ParallelChoices = q4GgufParallelChoices ?? (ownQuant4 && qwen4ParallelOffered(q4Size?.model, q4Size?.qwen4?.backend) ? QWEN4_PARALLEL_CHOICES : undefined);
+    const q4ParallelOffered = !!q4ParallelChoices?.length;
     const q4ParallelLocked = q4ParallelOffered && values.q4_loop === 'on';        // Loop (2 steps) runs one request at a time
     // Fields that belong to one family only: Ling's (thinking default, draft layer, expert skip), Qwen4's (effort, draft layer, loop), NemoChonk's, Glimmer's, and DeepSeek-V4.1's (effort, draft layer)
     const ownField = (id: string) => nativeFieldShown(id, { isLing, isQwen4, ownQuant4, isNemo, isGlimmer, isDsv41 });
@@ -426,7 +431,7 @@ export function NativeSettings({ model, expanded = false, footerTarget, editorSt
         {tab === 'fields' ? <>
           {!rows.length && !switchRows.length && !samplingRows.length && !searchFlagsInParams.length &&
             <p className="small muted native-engine-empty" role="status">{tr('No matching parameters')}</p>}
-          {tr(['Responses', 'GPU & memory', 'Serving', 'Image reading', 'Tools', 'Recovery'].map(group => rows.some(f => f.group === group) || switchRows.some(sw => switchGroup(sw) === group) ? <section className="native-settings-group" key={group}><h3 className="h4">{tr(group)}</h3>{tr(rows.filter(f => f.group === group).map(f => <label className="native-setting-row" key={f.id}><span><strong>{tr(f.id === 'q4_loop' && !q4LoopReady ? "Loop (2 steps) - coming soon" : f.id === 'q4_mtp' && !q4MtpReady ? "Draft layer (MTP) - coming with the engine" : f.label)}</strong>{tr(f.supported === false ? <small>{tr("Requires a newer Strata installation.")}</small> : f.hint ? <small>{tr(f.id === 'q4_loop' && !q4LoopReady ? "Coming soon: Loop (2 steps) needs engine support that is not in this release yet. It stays off for now." : f.id === 'q4_mtp' && !q4MtpReady ? "Coming with the engine: the draft layer (MTP) and picture reading are not in the engine for this build yet. They stay off for now." : f.id === 'q4_mtp' && q4MtpPaused ? "Loop pauses drafting. This preference applies when Loop is off." : f.id === 'parallel' && q4ParallelLocked ? "Loop (2 steps) runs one request at a time." : hints[f.id] ?? f.hint)}</small> : null)}</span><NativeFieldInput field={f} value={values[f.id]} loopReady={q4LoopReady} mtpReady={q4MtpReady} dflash2Ready={q4Size?.qwen4?.dflash2_ready === true} parallelChoices={isHy4Gguf && f.id === 'parallel' ? HY4_PARALLEL_CHOICES : isDsv41 ? q4Size?.dsv41?.parallel_choices ?? DSV41_PARALLEL_CHOICES : isGlimmer ? q4Size?.glimmer?.parallel_choices ?? GLIMMER_PARALLEL_CHOICES : q4ParallelOffered && f.id === 'parallel' ? QWEN4_PARALLEL_CHOICES : undefined} parallelLocked={q4ParallelLocked} parallelDefault={q4Size?.glimmer?.parallel ?? q4Size?.dsv41?.parallel ?? q4Size?.qwen4?.parallel_default} onChange={v => change(f.id, v)}/></label>))}{tr(switchRows.filter(sw => switchGroup(sw) === group).map(switchRow))}</section> : null))}{tr(switchRows.some(sw => switchGroup(sw) === 'Speed') ? <section className="native-settings-group"><h3 className="h4">{tr("Speed")}</h3>{tr(switchRows.filter(sw => switchGroup(sw) === 'Speed').map(switchRow))}</section> : null)}
+          {tr(['Responses', 'GPU & memory', 'Serving', 'Image reading', 'Tools', 'Recovery'].map(group => rows.some(f => f.group === group) || switchRows.some(sw => switchGroup(sw) === group) ? <section className="native-settings-group" key={group}><h3 className="h4">{tr(group)}</h3>{tr(rows.filter(f => f.group === group).map(f => <label className="native-setting-row" key={f.id}><span><strong>{tr(f.id === 'q4_loop' && !q4LoopReady ? "Loop (2 steps) - coming soon" : f.id === 'q4_mtp' && !q4MtpReady ? "Draft layer (MTP) - coming with the engine" : f.label)}</strong>{tr(f.supported === false ? <small>{tr("Requires a newer Strata installation.")}</small> : f.hint ? <small>{tr(f.id === 'q4_loop' && !q4LoopReady ? "Coming soon: Loop (2 steps) needs engine support that is not in this release yet. It stays off for now." : f.id === 'q4_mtp' && !q4MtpReady ? "Coming with the engine: the draft layer (MTP) and picture reading are not in the engine for this build yet. They stay off for now." : f.id === 'q4_mtp' && q4MtpPaused ? "Loop pauses drafting. This preference applies when Loop is off." : f.id === 'parallel' && q4ParallelLocked ? "Loop (2 steps) runs one request at a time." : hints[f.id] ?? f.hint)}</small> : null)}</span><NativeFieldInput field={f} value={values[f.id]} loopReady={q4LoopReady} mtpReady={q4MtpReady} dflash2Ready={q4Size?.qwen4?.dflash2_ready === true} parallelChoices={isHy4Gguf && f.id === 'parallel' ? HY4_PARALLEL_CHOICES : isDsv41 ? q4Size?.dsv41?.parallel_choices ?? DSV41_PARALLEL_CHOICES : isGlimmer ? q4Size?.glimmer?.parallel_choices ?? GLIMMER_PARALLEL_CHOICES : q4ParallelOffered && f.id === 'parallel' ? q4ParallelChoices : undefined} parallelLocked={q4ParallelLocked} parallelDefault={q4Size?.glimmer?.parallel ?? q4Size?.dsv41?.parallel ?? q4Size?.qwen4?.parallel_default} onChange={v => change(f.id, v)}/></label>))}{tr(switchRows.filter(sw => switchGroup(sw) === group).map(switchRow))}</section> : null))}{tr(switchRows.some(sw => switchGroup(sw) === 'Speed') ? <section className="native-settings-group"><h3 className="h4">{tr("Speed")}</h3>{tr(switchRows.filter(sw => switchGroup(sw) === 'Speed').map(switchRow))}</section> : null)}
           {samplingRows.length > 0 && <section className="native-settings-group">
             <h3 className="h4">{tr("Sampling")}</h3>
             {samplingRows.map(([id, label]) => <label className="native-setting-row" key={id}>
