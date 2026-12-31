@@ -130,19 +130,6 @@ export function NativeModels({ onOtherModels, onImport }: {
         if (editState === 'dirty') setDiscard(() => action);
         else action();
     }
-    useLayoutEffect(() => {
-        if (!panel) return;
-        return guardRoute((previous, next) => {
-            const editState = currentEditState();
-            if (!editState || editState === 'clean' || previous.hash === next.hash) return false;
-            history.replaceState(history.state, '', previous.hash);
-            if (editState === 'dirty') setDiscard(() => () => {
-                history.replaceState(history.state, '', next.hash);
-                window.dispatchEvent(new HashChangeEvent('hashchange'));
-            });
-            return true;
-        });
-    }, [panel]);
     const [classicLayout, setClassicLayout] = useState(() => {
         try { return localStorage.getItem('strata.crc.classic-model-layout') === 'true'; }
         catch { return false; }
@@ -163,6 +150,19 @@ export function NativeModels({ onOtherModels, onImport }: {
     const classicPage = classicLayout && view === 'library';
     const inlineSettings = tuningPage || classicPage;
     const configuring = panel || inlineSettings;
+    useLayoutEffect(() => {
+        if (!configuring) return;
+        return guardRoute((previous, next) => {
+            const editState = currentEditState();
+            if (editState === 'clean' || previous.hash === next.hash) return false;
+            history.replaceState(history.state, '', previous.hash);
+            if (editState === 'dirty') setDiscard(() => () => {
+                history.replaceState(history.state, '', next.hash);
+                window.dispatchEvent(new HashChangeEvent('hashchange'));
+            });
+            return true;
+        });
+    }, [configuring]);
     const manual = useStore(s => s.setup?.choices?.onboarding?.manual ?? false);
     const [expert, setExpert] = useKept('models.expert', manual || location.route === 'tuning'), [multiple, setMultiple] = useKept('models.multiple', false), [roles, setRoles] = useKept<Roles | null>('models.roles', null), [kv, setKv] = useKept('models.kv', 'int8'), [lowRam, setLowRam] = useKept('models.lowRam', 'auto'), [split, setSplit] = useKept('models.split', 'auto');
     const [resourceProfileAny, setResourceProfileAny] = useKept<'work' | 'performance'>('models.profile', 'work'), [nemoProfile, setNemoProfile] = useKept<'work' | 'performance'>('models.profile.nemochonk', 'performance');

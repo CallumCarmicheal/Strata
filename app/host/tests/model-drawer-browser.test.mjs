@@ -76,6 +76,14 @@ test('Classic layout persists across reload and switches without starting a load
   await page.reload();
   await layout('View new layout').waitFor({timeout:20000});
   assert.match(await context.innerText(), /32K/);
+  const drafting = page.getByRole('combobox', { name: 'Drafting', exact: true });
+  await drafting.click();
+  await page.getByRole('option', { name: 'Off', exact: true }).click();
+  await page.evaluate(() => { location.hash = '#/settings'; });
+  await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  assert.match(await drafting.innerText(), /Off/);
+  assert.equal(new URL(page.url()).hash, '#/models');
+  await page.getByRole('button', { name: 'Revert changes', exact: true }).click();
   await layout('View new layout').click();
   await page.getByRole('button', { name: /^Configure/ }).first().waitFor();
   assert.deepEqual(writes, []);
