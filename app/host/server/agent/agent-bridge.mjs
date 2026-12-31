@@ -1233,6 +1233,7 @@ export function createAgentBridge({ compactionLive = null, dataDir, lifecycle = 
     // The Harness cannot read the log of this session, now or later: a broken line, or a number that is no count (strata-stream-repair.mjs, isCount) from an older version.
     const UNREADABLE = /stored session .* is corrupt|Session projection read failed/s;
     const damaged = why => {
+      if (chatHasProtection(c.id)) return new AgentUnavailable('The Harness session with protected messages is unavailable.', 'protected-context-session-unavailable', why);
       log(`agent · the saved session ${sessionId} is damaged and was set aside: ${why}`);
       ownership.retire(c.id, sessionId);
       return new AgentUnavailable('The saved working notes of this chat are damaged. Send your message again: the assistant goes on from the messages you see here.', 'session-damaged', why);
