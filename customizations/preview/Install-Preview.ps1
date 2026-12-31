@@ -113,7 +113,7 @@ Assert-Closed $cfg.exe
 
 $id = [guid]::NewGuid().ToString('N')
 $backup = Join-Path $backups $id
-$engineDir = Join-Path $backup 'engine/0.1.96-crc-preview.1'
+$engineDir = Join-Path $backup 'engine/crc-preview'
 $engine = Join-Path $engineDir 'strata.exe'
 $reader = Join-Path $engineDir 'strata-vision.exe'
 $hostTool = Join-Path $PSScriptRoot 'customizations/CustomStrata.ps1'

@@ -1,8 +1,8 @@
 # Strata CRC Windows Preview 1
 
-This patch kit supports an existing **Strata v0.2.44 Windows x64** installation and a prepared **Qwen4 GGUF** model. The binaries target NVIDIA **SM 8.6**. The RTX 3090 was used for the hardware smoke tests.
+This patch kit supports an existing **Strata v0.2.47 Windows x64** installation and a prepared **Qwen4 GGUF** model. The binaries target NVIDIA **SM 8.6**.
 
-The preview adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.44 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.44)
+The preview adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.47 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
 
 The preview UI uses system fonts.
 
@@ -10,7 +10,7 @@ The preview UI uses system fonts.
 
 1. Make sure PowerShell 7, Git, `nvidia-smi`, `ffmpeg` and `ffprobe` are available on PATH. Use an NVIDIA driver compatible with the bundled CUDA 13 runtime.
 2. Verify the ZIP with `Get-FileHash -Algorithm SHA256` and compare the result with the release's `SHA256SUMS.txt`. Extract the ZIP to a fresh folder.
-3. Use stock Strata v0.2.44 to prepare a Qwen4 GGUF model with **Read pictures** enabled. In Models, use **Open settings file** to find that model's JSON file. Close Strata before applying the preview. If an earlier CRC deployment is active, restore it first.
+3. Use stock Strata v0.2.47 to prepare a Qwen4 GGUF model with **Read pictures** enabled. In Models, use **Open settings file** to find that model's JSON file. Close Strata before applying the preview. If an earlier CRC deployment is active, restore it first.
 4. Open PowerShell 7 in the extracted folder. Substitute your own installation and settings paths.
 
 ```powershell

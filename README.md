@@ -1,6 +1,6 @@
 # Strata CRC
 
-The `crc` branch adds Windows desktop and local API features to Strata `v0.2.44`. Custom desktop builds display `v0.2.44-crc`.
+The `crc` branch adds Windows desktop and local API features to Strata `v0.2.47`. Custom desktop builds display `v0.2.47-crc`.
 
 ### Qwen4 API and model controls
 
@@ -9,9 +9,11 @@ The `crc` branch adds Windows desktop and local API features to Strata `v0.2.44`
 - **Startup VRAM target.** Set **Computer use → Max VRAM target** to budget GPU memory when the model loads. That load establishes the expert cache’s maximum size. If the first Windows CUDA allocation overshoots, the engine retries with a smaller cache.
 - **Apply live target.** Enter a temporary budget to shrink or grow the expert cache without reloading. Use `0` to release as much of the cache as possible. The model and its context stay loaded.
 - **Recheck VRAM.** After another app frees GPU memory, measure headroom again and grow the cache toward its startup capacity. The check budgets to leave 2 GiB free. Strata can also shrink the cache when free VRAM is low. Active requests finish first and incoming requests queue during a resize.
-- **Serving and custom model fixes.** The API reports prompt progress per request slot and whether reasoning can be disabled. Unloading cancels requests on that model. The desktop app can reuse prepared custom GGUF files from an existing library.
+- **Serving and custom model fixes.** The API reports prompt progress per request slot and Models.dev-style reasoning levels. Unloading cancels requests on that model. The desktop app can reuse prepared custom GGUF files from an existing library.
 
 ### Chat and desktop
+
+- **Classic Models layout.** Select **View classic layout** to return to the inline loading controls. Use **View new layout** to switch back. Strata remembers your choice.
 
 - **Persistent message protection.** Pin existing messages or protect a new message with the composer toggle or `/nocompact`. Protected originals survive compaction, and the protected-message panel shows estimated token usage.
 - **Compaction history.** Follow summaries as they’re written in the Compaction sidebar and open earlier summaries from markers in the chat.
@@ -108,11 +110,13 @@ Starts on an 8 GiB graphics card with RAM or SSD overflow, and runs faster with 
 | **Strata Balanced** | 22.64 GB | 24 GiB graphics card |
 | **Strata Ultra** | 28.08 GB | 32 GiB graphics card |
 
-**Unsloth:** UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS.
+**ISTA-DASLab GSQ-RCO (recommended GGUF):** Q3_K_XXS (16.4 GB), Q3_K (18.4 GB), Q3_K_XL (20.1 GB), Q4_K_S (22.0 GB), plus IQ2_S, Q2_K_XL, IQ3_XXS, IQ3_S.
+
+**Unsloth:** UD-Q4_K_XL, UD-IQ4_XS, UD-IQ3_XXS (plus full Unsloth UD/Q8 catalog).
 
 Every pack starts on a 6 GiB graphics card or a Mac with 16 GiB, and runs faster with more memory.
 
-[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
+[Strata packs on Hugging Face](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata) · [Model guide](docs/QWEN4_35B.md)
 
 </details>
 
@@ -201,7 +205,13 @@ Not sure what fits? [Choose a model for your computer](docs/MODELS.md#pick-by-me
 Install the app, choose a model, and start chatting. There is one installer for each system. On first start the app
 downloads the engine for your graphics card. [Help with the installer](docs/INSTALL.md#the-app).
 
-<sub>Files: `Strata-0.2.44-windows-x64-setup.exe` · `Strata-0.2.44-linux-x86_64.AppImage` · `Strata-0.2.44-macos-arm64.dmg`</sub>
+**Windows (WinGet):**
+
+```powershell
+winget install Niko1221.Strata
+```
+
+<sub>Files: `Strata-0.2.47-windows-x64-setup.exe` · `Strata-0.2.47-linux-x86_64.AppImage` · `Strata-0.2.47-macos-arm64.dmg`</sub>
 
 <p align="center">
   <img src="docs/media/app-chat.png" width="900" alt="Strata desktop app with a chat and live code preview side by side">

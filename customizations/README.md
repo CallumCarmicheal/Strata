@@ -1,10 +1,10 @@
 # Strata customizations for Windows
 
-The supported app is Strata `0.2.44` at tag `v0.2.44`. The Harness is `0.2.1-alpha.3` from commit `571902028a75c64c1d767f4ae5fd099485f0ddf0`. The app installer supplies the desktop shell and engine components. This workflow builds the host and UI with the existing npm lockfile. Use Windows PowerShell 7, Git, and Node 24 through `fnm`. [Official release](https://github.com/Niko1221/Strata/releases/tag/v0.2.44)
+The supported app is Strata `0.2.47` at tag `v0.2.47`. The Harness is `0.2.1-alpha.3` from commit `571902028a75c64c1d767f4ae5fd099485f0ddf0`. The app installer supplies the desktop shell and engine components. This workflow builds the host and UI with the existing npm lockfile. Use Windows PowerShell 7, Git, and Node 24 through `fnm`. [Official release](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
 
 ## Use the features
 
-Custom builds show `v0.2.44-crc` in the window title and in Settings. The updater still uses `0.2.44`.
+Custom builds show `v0.2.47-crc` in the window title and in Settings. The updater still uses `0.2.47`.
 
 - Select **Protect** in the composer, or start a plain-text prompt with `/nocompact` on its own line. The modifier is stripped before saving and sending. Use the pin beside a message to change its protection after sending. Open the list beside **Protect** to see pinned messages and approximate token counts.
 - Select **Open browser in separate window** in the visual browser toolbar. The embedded preview stays visible and live beside it, with the virtual cursor and click markers. Select **Hide separate browser window** to minimize the Chrome window. **Close browser** ends that chat's browser session.

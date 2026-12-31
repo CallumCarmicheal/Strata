@@ -69,6 +69,15 @@ public:
     // Native video temporal pair: jointly encodes (img0, img1) through the 2-tap temporal Conv3D patch embedding.
     bool supports_encode_pair() const;
     bool encode_pair(const PreparedImage& img0, const PreparedImage& img1, std::vector<float>& rows, int& nx, int& ny, std::string& err);
+    // Releases all GPU weight & work buffers immediately (keeping the process + mmproj open) so the LLM engine
+    // can reclaim VRAM right after an image turn.
+    void unload_device();
+
+    // Re-uploads weights from an already-open Gguf and sizes work buffers without respawning the process.
+    bool reload_device(const Gguf& gg, const VitGeometry& g, int max_patches, std::string& err);
+
+    // True when weights are currently resident on the GPU.
+    bool device_loaded() const;
 
     // Bytes of device memory held now (weights + work buffers).
     size_t device_bytes() const;

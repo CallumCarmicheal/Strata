@@ -85,7 +85,7 @@ export function MemoriesPanel({ folder = null, chatId = null }: { folder?: strin
     const where = draft.place === GLOBAL ? { scope: 'global' } : { scope: 'workspace', workspacePath: target?.path ?? draft.place };
     setBusy(true);
     try {
-      const body = { title: draft.title.trim() || undefined, content: draft.content, kind: draft.kind, ...where, ...(chatId ? { chatId } : {}) };
+      const body = { confirmed: true, title: draft.title.trim() || undefined, content: draft.content, kind: draft.kind, ...where, ...(chatId ? { chatId } : {}) };
       if (draft.id) await api.patch(`/api/memory/${encodeURIComponent(draft.id)}`, body);
       else await api.post('/api/memory', body);
       setDraft(null); setFormError('');
@@ -140,7 +140,7 @@ export function MemoriesPanel({ folder = null, chatId = null }: { folder?: strin
         {formError ? <p className="small inline-error" role="alert">{tr(formError)}</p> : null}
       </div> : null}
     </Dialog>
-    <Dialog open={remove !== null} title={tr('Remove this memory?')} compact onClose={() => setRemove(null)} actions={<><Btn onClick={() => setRemove(null)}>{tr('Keep it')}</Btn><Btn variant="danger" onClick={() => { const id = remove!.id; setRemove(null); void (async () => { try { await api.del(`/api/memory/${encodeURIComponent(id)}`); await reload(); } catch (e) { setError(e instanceof Error ? e.message : 'The memory could not be removed.'); } })(); }}>{tr('Remove')}</Btn></>}>
+    <Dialog open={remove !== null} title={tr('Remove this memory?')} compact onClose={() => setRemove(null)} actions={<><Btn onClick={() => setRemove(null)}>{tr('Keep it')}</Btn><Btn variant="danger" onClick={() => { const memory = remove!; setRemove(null); void (async () => { try { const query = new URLSearchParams({ scope: memory.scope, expectedUpdate: memory.updatedAt, ...(memory.workspacePath ? { workspacePath: memory.workspacePath } : {}), ...(chatId ? { chatId } : {}) }); await api.del(`/api/memory/${encodeURIComponent(memory.id)}?${query}`); await reload(); } catch (e) { setError(e instanceof Error ? e.message : 'The memory could not be removed.'); } })(); }}>{tr('Remove')}</Btn></>}>
       <p>{remove ? tr('The assistant will no longer remember “{0}”.', [remove.title]) : null}</p>
     </Dialog>
   </div>;

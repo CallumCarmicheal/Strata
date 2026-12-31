@@ -10,7 +10,9 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPa
 $stage = (Resolve-Path -LiteralPath $StageRoot).ProviderPath
 $engine = (Resolve-Path -LiteralPath $EngineRoot).ProviderPath
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-$name = 'Strata-0.2.44-crc-preview.1-windows-x64-cuda-sm86'
+$customizations = Join-Path $repo 'customizations'
+$manifest = Get-Content -LiteralPath (Join-Path $customizations 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+$name = "Strata-$($manifest.strataVersion)-crc-preview.1-windows-x64-cuda-sm86"
 $bundle = Join-Path $output $name
 $zip = "$bundle.zip"
 if ((Test-Path -LiteralPath $bundle) -or (Test-Path -LiteralPath $zip) -or
@@ -26,9 +28,7 @@ function Host-Hashes($Directory) {
 
 $build = Read-Json (Join-Path $stage 'build.json')
 $engineBuild = Read-Json (Join-Path $engine 'BUILD.json')
-$customizations = Join-Path $repo 'customizations'
 $stageHost = Join-Path $stage 'host'
-$manifest = Read-Json (Join-Path $customizations 'manifest.json')
 $patch = Join-Path $customizations $manifest.context.patch
 if ($build.version -ne $manifest.strataVersion -or (($build.features | Sort-Object) -join ',') -ne 'Api,Browser,Context' -or
     (Hash $patch) -ne $build.patchHash -or ((Host-Hashes $stageHost) -join "`n") -cne ($build.host -join "`n")) {

@@ -31,9 +31,19 @@ export function setMessageProtection(path, sessionId, requestId, protectedMessag
   } finally { rmSync(temp, { force: true }); }
 }
 
+export function harnessProtectionId(path, sessionId, requestId) {
+  if (requestId.startsWith(protectedPromptPrefix) || requestId.endsWith(':assistant')) return requestId;
+  const index = readIndex(path);
+  const tagged = protectedPromptPrefix + requestId;
+  return Object.hasOwn(index[sessionId] ?? {}, tagged) ? tagged : requestId;
+}
+
 export function isProtectedRequest(path, sessionId, requestId) {
   const index = readIndex(path);
   const session = Object.hasOwn(index, sessionId) ? index[sessionId] : {};
+  if (!requestId.startsWith(protectedPromptPrefix) && Object.hasOwn(session, protectedPromptPrefix + requestId)) {
+    requestId = protectedPromptPrefix + requestId;
+  }
   if (Object.hasOwn(session, requestId)) return session[requestId] === true || Array.isArray(session[requestId]);
   return !requestId.includes(':') && requestId.startsWith(protectedPromptPrefix);
 }
@@ -70,14 +80,14 @@ export function protectedSurfaceSequences(session, path = process.env.STRATA_CON
 // original in front of the summary that covers it (dsh-session deriveMessages).
 export function findProtectablePrompt(records, requestId) {
   const events = records.filter(record => record.type === 'event').map(record => record.event);
-  return events.find(event => event.type === 'user/message' && event.data?.source?.kind === 'user' && event.data.source.rpcId === requestId) ?? null;
+  return events.find(event => event.type === 'user/message' && event.data?.source?.kind === 'user' && [requestId, protectedPromptPrefix + requestId].includes(event.data.source.rpcId)) ?? null;
 }
 
 /** A displayed reply can contain several Harness steps. Keep all its original
  * assistant nodes and the tool results owned by those steps as a single pin. */
 export function findProtectableReply(records, requestId) {
   const events = records.filter(record => record.type === 'event').map(record => record.event);
-  const promptIndex = events.findIndex(event => event.type === 'user/message' && event.data.source?.rpcId === requestId);
+  const promptIndex = events.findIndex(event => event.type === 'user/message' && [requestId, protectedPromptPrefix + requestId].includes(event.data.source?.rpcId));
   if (promptIndex < 0) return null;
   const endIndex = events.findIndex((event, i) => i > promptIndex && event.type === 'turn/end');
   if (endIndex < 0) return null;

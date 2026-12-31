@@ -13,3 +13,9 @@ export function validateChatImages(images) {
     return { url: image.url, name: String(image.name ?? 'Picture').slice(0, 256) };
   });
 }
+/** What the model reads where a picture stood that its server refused. */
+export const PICTURE_LEFT_OUT = '\n[A picture stood here. The model server refused it, so you cannot see it. If the answer needs it, say so.]\n';
+/** What the person reads then. */
+export const PICTURES_REFUSED = 'The model server refused one or more pictures of this chat, so this answer was written without them.';
+/** What to leave out of a refused request first: a server can take only so many pictures, or cannot read one of them. */
+export const olderHalf = pictures => pictures.slice(0, Math.ceil(pictures.length / 2));

@@ -1,5 +1,5 @@
 {
-  "strataVersion": "0.2.44",
+  "strataVersion": "0.2.47",
   "harnessCommit": "571902028a75c64c1d767f4ae5fd099485f0ddf0",
   "context": {
     "patch": "patches/context-protection-v1.patch",
@@ -36,13 +36,13 @@
         "root": "control",
         "path": "serve/server.py",
         "source": "terminal/serve/server.py",
-        "beforeSha256": "fcdfdf92f283631ed0a1d45506085e4f5b51239c9e7ec7efbea267fc44ae45d1"
+        "beforeSha256": "c7d130c729186f76d8709c68cf5e89c3360d5f33cfa359f6fbc8933385b6822d"
       },
       {
         "root": "control",
         "path": "serve/frontend.py",
         "source": "terminal/serve/frontend.py",
-        "beforeSha256": "dfcb8212a2647058d617d6db1b614733725d7df7f7a1999fec9cd9132a46f9bf"
+        "beforeSha256": "b9ec1c0e985cc0e4885afcb8914a8afabb6db0b4f8cd6237618b86365c571db5"
       },
       {
         "root": "control",
