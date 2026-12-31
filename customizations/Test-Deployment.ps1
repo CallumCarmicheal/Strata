@@ -109,13 +109,14 @@ try {
     try { $null = Deploy } catch { $blocked = $true }
     if (!$blocked) { throw 'An unexpected leftover module was replaced.' }
     Remove-Item -LiteralPath $addedFile
-    $target = Join-Path $harness $manifest.context.files[0].path
+    $lastPackage = $manifest.context.files[-1]
+    $target = Join-Path $harness $lastPackage.path
     Add-Content -LiteralPath $target -Value '// changed file'
     Verify 'Conflict'
     Remove-Item -LiteralPath $target
     Verify 'Target missing'
-    Copy-Item -LiteralPath (Join-Path $OriginalHarness $manifest.context.files[0].path) -Destination $target
-    Set-Content -LiteralPath (Join-Path $harness $manifest.context.files[0].packageFile) -Value '{"version":"0.0.0"}'
+    Copy-Item -LiteralPath (Join-Path $OriginalHarness $lastPackage.path) -Destination $target
+    Set-Content -LiteralPath (Join-Path $harness $lastPackage.packageFile) -Value '{"version":"0.0.0"}'
     Verify 'Unsupported version'
     Write-Output 'Deployment compatibility, application, idempotence, restore, interrupted deployment, rollback, and conflict checks passed.'
 } finally {

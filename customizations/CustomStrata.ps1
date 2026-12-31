@@ -84,14 +84,15 @@ function Check-Harness($Directory) {
     $bundle = Join-Path $Directory 'BUNDLE.json'
     if (!(Test-Path -LiteralPath $bundle)) { return 'Target missing' }
     if ((Read-Json $bundle).commit -ne $manifest.harnessCommit) { return 'Unsupported version' }
-    $states = foreach ($file in $manifest.context.files) {
+    $states = @()
+    foreach ($file in $manifest.context.files) {
         $target = Join-Path $Directory $file.path
         $meta = Join-Path $Directory $file.packageFile
         if (!(Test-Path -LiteralPath $target) -or !(Test-Path -LiteralPath $meta)) { return 'Target missing' }
         if ((Read-Json $meta).version -ne $file.version) { return 'Unsupported version' }
         $digest = Hash $target
-        if ($digest -eq $file.beforeSha256) { 'Compatible' }
-        elseif ($digest -eq $file.afterSha256) { 'Already applied' }
+        if ($digest -eq $file.beforeSha256) { $states += 'Compatible' }
+        elseif ($digest -eq $file.afterSha256) { $states += 'Already applied' }
         else { return 'Conflict' }
     }
     if (@($states | Select-Object -Unique).Count -ne 1) { return 'Conflict' }
@@ -111,14 +112,15 @@ function Get-SourceBytes($File) {
     , $latin.GetBytes($latin.GetString([IO.File]::ReadAllBytes((Join-Path $repo $File.source))).Replace("`r`n", "`n"))
 }
 function Check-Api {
-    $states = foreach ($file in $manifest.api.files) {
+    $states = @()
+    foreach ($file in $manifest.api.files) {
         $target = Get-Target $file
         $digest = Existing-Hash $target
         if ($null -eq $digest -and $null -ne $file.beforeSha256) { return 'Target missing' }
-        if ($digest -eq $file.beforeSha256) { 'Compatible' }
+        if ($digest -eq $file.beforeSha256) { $states += 'Compatible' }
         elseif ($digest -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-SourceBytes $file)))) {
             # The official updater can leave an added CRC module beside the restored stock files.
-            if ($null -ne $file.beforeSha256) { 'Already applied' }
+            if ($null -ne $file.beforeSha256) { $states += 'Already applied' }
         }
         else { return 'Conflict' }
     }
