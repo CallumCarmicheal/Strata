@@ -17,7 +17,7 @@ test('the list passes handlers whose identity never changes', () => {
   assert.match(chat, /const messageHandlers = useMemo\(\(\) => Object\.fromEntries\([^;]*latestHandlers\.current[^;]*\) as typeof handlers, \[\]\);/);
   for (const name of ['onEditPrompt', 'onPreview', 'onOpenTimeSkip', 'onOpenLink'])
     assert.match(chat, new RegExp(`const handlers = \\{[^;]*\\b${name}: `), name);
-  assert.match(chat, /<Message key=[\s\S]{0,700}?\{\.\.\.messageHandlers\}\/>/);
+  assert.match(chat, /<Fragment key=[\s\S]{0,180}?<Message[\s\S]{0,1300}?\{\.\.\.messageHandlers\}\/>/);
   assert.doesNotMatch(chat, /onEditPrompt=\{editPrompt\}|<Message [^/]*\{\.\.\.handlers\}/);
 });
 

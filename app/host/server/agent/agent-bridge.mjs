@@ -1212,7 +1212,7 @@ export function createAgentBridge({ compactionLive = null, dataDir, lifecycle = 
     const carried = fresh ? history : historySinceAgent.slice(offset);
     // Pictures and files of the plain talk are named, not sent again: the person attaches them anew when they are needed (handoff.mjs).
     const omitted = fresh ? historyOmitted : offset ? 0 : interludeOmitted;
-    let handoff = conversationHandoff(carried, message, omitted, false, route.contextWindow);
+    let handoff = protectContext ? { prompt: message } : conversationHandoff(carried, message, omitted, false, route.contextWindow);
     const contextNotes = [], blind = route.kind === 'local' ? !route.vision : route.textOnly;
     const recalled = fresh && !adopt && recallNote ? recallNote() : null, memoryNote = recalled?.block ?? '';
 
@@ -1274,7 +1274,7 @@ export function createAgentBridge({ compactionLive = null, dataDir, lifecycle = 
     // Does the message fit the window? By the model server's own count (context-fit.mjs), before anything is sent. What cannot be counted goes through: the Harness recovers from a refusal by itself.
     if (!goal && !adopt && route.kind === 'local') {
       const fit = await beforeAbort(() => fitCheck({ runtime, route, sessionId, fresh, carried: handoff.prompt, message }).catch(() => null), setupSignal);
-      if (fit?.dropHistory) handoff = conversationHandoff(carried, message, omitted, true);
+      if (!protectContext && fit?.dropHistory) handoff = conversationHandoff(carried, message, omitted, true);
       if (fit?.action === 'too-large') {
         reporter.clear();
         const values = [grouped(fit.tokens), grouped(fit.window)];
@@ -2727,7 +2727,7 @@ export function createAgentBridge({ compactionLive = null, dataDir, lifecycle = 
       if (handoff.limits) contextNotes.push({ type: 'history-omitted', requestId, limits: handoff.limits });
       for (const frame of contextNotes) emit(frame);
       if (memoryNote) text += '\n\n' + memoryNote;
-      if (lost) text = `${lost}\n\n${text}`;
+      if (lost && !protectContext) text = `${lost}\n\n${text}`;
       sentText(text);
       try {
         await Promise.race([

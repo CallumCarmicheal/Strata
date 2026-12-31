@@ -35,7 +35,8 @@ test('pictures and files arrive as multipart, a data address or raw bytes; pictu
     assert.equal(up.image(raw[0].id).type, 'image/png');
     assert.equal(up.dataUrls('c1', [raw[0].id])[0].url.slice(0, 22), 'data:image/png;base64,');
     assert.throws(() => up.dataUrls('other-chat', [raw[0].id]), /no longer available/, 'a picture belongs to its chat');
-    assert.throws(() => up.dataUrls('c1', ['1', '2', '3', '4', '5']), /up to 4/);
+    const more = Array.from({ length: 5 }, (_, n) => up.accept('c1', { body: PNG, contentType: 'image/png', name: `more-${n}.png` })[0].id);
+    assert.equal(up.dataUrls('c1', more).length, 5);
     // the first bytes decide: a renamed non-picture is a file, a picture type the model cannot read is refused
     assert.equal(up.accept('c1', { body: Buffer.from('plain'), contentType: 'text/plain', name: 'renamed.png' })[0].kind, 'file');
     assert.throws(() => up.accept('c1', { body: Buffer.from('plain'), contentType: 'image/png', name: 'fake.png' }), /cannot read/);

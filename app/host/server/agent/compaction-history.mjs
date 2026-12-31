@@ -1,3 +1,4 @@
+import { protectedPromptPrefix } from './context-protection.mjs';
 /** Where a chat was compacted and what the model was given instead, read from the Harness's own session log (no running Harness needed). */
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -81,6 +82,7 @@ async function readEvents(file) {
  */
 export function locateCompactions(events, requestIds) {
   const known = new Set(requestIds);
+  const knownPrompt = id => known.has(id) ? id : id.startsWith(protectedPromptPrefix) && known.has(id.slice(protectedPromptPrefix.length)) ? id.slice(protectedPromptPrefix.length) : null;
   const bySeq = new Map(events.map(event => [event.seq, event]));
   const replacedSeqs = new Set();
   // A replacement node is appended late but stands where the messages it replaced stood.
@@ -92,7 +94,7 @@ export function locateCompactions(events, requestIds) {
     for (let event = bySeq.get(seq); event?.surfaceOp?.op === 'replace' && event.surfaceOp.startSeq < seq; event = bySeq.get(seq)) seq = event.surfaceOp.startSeq;
     return seq;
   };
-  const prompts = events.filter(event => event.type === 'user/message' && event.source?.kind === 'user' && known.has(event.source.rpcId));
+  const prompts = events.filter(event => event.type === 'user/message' && event.source?.kind === 'user' && typeof event.source.rpcId === 'string' && knownPrompt(event.source.rpcId));
   const checkpoints = events.filter(event => event.source?.kind === 'compact-checkpoint' && event.surfaceOp?.op === 'replace')
     .map(event => ({ event, from: start(event.surfaceOp.startSeq), to: position(event.surfaceOp.endSeq) }));
   checkpoints.forEach((earlier, i) => {
@@ -104,7 +106,7 @@ export function locateCompactions(events, requestIds) {
     const prompt = prompts.findLast(item => item.seq <= to);
     const end = prompt ? events.find(item => item.type === 'turn/end' && item.seq > prompt.seq)?.seq ?? Infinity : 0;
     const partial = !!prompt && events.some(item => item.seq > to && item.seq < end && item.surfaceOp === 'append' && (item.type === 'assistant/message' || item.type === 'tool/result'));
-    return [{ id: String(event.source.compactionId), at: event.time, requestId: prompt?.source.rpcId ?? null, partial, replaced: replacedSeqs.has(event.seq), tokens: summary.tokens ?? null, summary: summary.text }];
+    return [{ id: String(event.source.compactionId), at: event.time, requestId: prompt ? knownPrompt(prompt.source.rpcId) : null, partial, replaced: replacedSeqs.has(event.seq), tokens: summary.tokens ?? null, summary: summary.text }];
   });
 }
 

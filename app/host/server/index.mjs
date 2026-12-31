@@ -2791,7 +2791,7 @@ async function api(req, res, path, method, url) {
       catch (e) { return error(res, 409, e.message); }
     }
     const ids = Array.isArray(body.requestIds) ? body.requestIds.slice(0, 5000).filter(validId) : [];
-    if (!validChatId(chatId)) return error(res, 400, 'Invalid chat id.');
+    if (chatId && !validChatId(chatId)) return error(res, 400, 'Invalid chat id.');
     return json(res, 200, agent.contextProtection(chatId, ids));
   }
   // Where this chat was summarized to make room, and the summary the model has instead.
