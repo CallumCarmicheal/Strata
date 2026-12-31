@@ -17,12 +17,11 @@ test('each workspace row has a New chat button that starts a chat in that worksp
   assert.match(button[1], /setFolders\(f => \(\{ \.\.\.f, \[w\.id\]: true \}\)\)/, 'the workspace opens so the new chat shows');
 });
 
-test('three actions on a workspace row sit side by side, not on top of each other', () => {
-  const css = src('styles/liquid.css').replace(/\r\n/g, '\n');
-  const right = n => Number(new RegExp(`\\.ws__row > \\.st-btn--icon:nth-last-child\\(${n}\\) \\{\\n  right: (\\d+)px;`).exec(css)?.[1]);
-  const spots = [2, right(2), right(3)];            // Remove (last), Rename, New chat; a button is 28px wide
-  assert.deepEqual(spots, [2, 30, 58]);
-  assert.ok(spots[1] - spots[0] >= 28 && spots[2] - spots[1] >= 28, 'each button clears the next');
+test('workspace actions share a flex row and keep individual button widths', () => {
+  const css = src('styles/liquid.css');
+  assert.match(css, /\.ws__row:focus-within \.ws__actions\s*\{\s*display: flex;/);
+  assert.match(css, /\.ws__actions > \.st-btn--icon\s*\{[^}]*min-width: 26px;[^}]*flex-shrink: 0;/);
+  assert.match(src('app/Sidebar.tsx'), /navigate\('memories', undefined, w\.path \? \{ folder: w\.path \}/);
 });
 
 test('the chat is started in the active workspace (the rule the button relies on)', () => {
