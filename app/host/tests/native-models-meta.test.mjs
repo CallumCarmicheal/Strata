@@ -72,6 +72,13 @@ test('a text-only model advertises text input only', () => {
   assert.deepEqual(rows[0].architecture.input_modalities, ['text']);
 });
 
+test('model rows and aliases mirror Models.dev-style reasoning options when available', () => {
+  const reasoning_options = [{ type: 'effort', values: ['none', 'low', 'high', 'xhigh'] }];
+  const rows = nativeModelEntries([instance({ metrics: { engine: { reasoning_options } } })]);
+  assert.deepEqual(rows.map(row => row.reasoning_options), [reasoning_options, reasoning_options]);
+  assert.equal('reasoning_options' in nativeModelEntries([instance()])[0], false);
+});
+
 test('the app API advertises video only when the serving engine reports it', () => {
   const rows = nativeModelEntries([instance({ metrics: { engine: { video: true } } })]);
   assert.deepEqual(rows.map(row => row.architecture.input_modalities),

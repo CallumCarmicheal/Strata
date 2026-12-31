@@ -552,6 +552,20 @@ in the chat page, in `chat.py` (`/think low`) or over the API:
 Without a setting the model uses its own default, **high** (Inkling-2-Mini: **low**, with its own numeric levels: [MODELS.md](MODELS.md#inkling-2-mini-thinking-levels)). `none` answers at once. The levels are instructions the model was
 trained with, not a hard token limit.
 
+The desktop and headless APIs include [Models.dev-style reasoning options](https://github.com/anomalyco/models.dev/blob/dev/packages/core/src/schema.ts)
+on recognized model entries in `GET /v1/models`. Qwen4-35B-A3B, for example, reports:
+
+```json
+{
+  "reasoning": { "can_disable": true },
+  "reasoning_options": [{ "type": "effort", "values": ["none", "low", "high", "xhigh"] }]
+}
+```
+
+Send a selected effort in `reasoning_effort` on a chat completion request. For a `toggle` option, send
+`chat_template_kwargs.enable_thinking` as a boolean. Omit the selection to use the server's default.
+If `reasoning_options` is missing, the model's options are unknown.
+
 ### Going on with an unfinished reply
 
 OpenAI requests may end with an assistant message the model has not finished and ask the model to go on from its last

@@ -457,6 +457,8 @@ class CanDisableThinking(unittest.TestCase):
             base = f"http://127.0.0.1:{httpd.server_address[1]}"
             with urllib.request.urlopen(base + "/v1/models", timeout=10) as r:
                 rows = json.loads(r.read())["data"]
+            with urllib.request.urlopen(base + "/v1/models/other", timeout=10) as r:
+                alias = json.loads(r.read())
             with urllib.request.urlopen(base + "/metrics", timeout=10) as r:
                 engine = json.loads(r.read())["engine"]
         finally:
@@ -466,15 +468,25 @@ class CanDisableThinking(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], [svc.model, "other"])
         self.assertEqual(rows[0].get("reasoning"), rows[1].get("reasoning"))
         self.assertEqual(rows[0].get("reasoning"), engine.get("reasoning"), "the app reads it from /metrics")
-        return rows[0].get("reasoning")
+        for row in (rows[1], alias, engine):
+            self.assertEqual(rows[0].get("reasoning_options"), row.get("reasoning_options"))
+        return rows[0].get("reasoning"), rows[0].get("reasoning_options")
 
     def test_families(self):
-        self.assertEqual(self.ask(None), {"can_disable": True})
-        self.assertEqual(self.ask("qwen4"), {"can_disable": True})
-        self.assertEqual(self.ask("muse"), {"can_disable": False})
+        self.assertEqual(self.ask(None), ({"can_disable": True}, [
+            {"type": "effort", "values": ["none", "low", "medium", "high"]},
+        ]))
+        self.assertEqual(self.ask("qwen4"), ({"can_disable": True}, [
+            {"type": "effort", "values": ["none", "low", "high", "xhigh"]},
+        ]))
+        self.assertEqual(self.ask("muse"), ({"can_disable": False}, [
+            {"type": "effort", "values": ["low", "medium", "high", "xhigh"]},
+        ]))
+        self.assertEqual(self.ask("ling32"), ({"can_disable": True}, [{"type": "toggle"}]))
 
     def test_a_template_without_the_switch_is_not_known(self):
-        self.assertIsNone(self.ask(None, source="{{ messages }}"))
+        self.assertEqual(self.ask(None, source="{{ messages }}"), (None, None))
+        self.assertEqual(self.ask(None, source="{{ enable_thinking }}"), ({"can_disable": True}, None))
 
 
 if __name__ == "__main__":

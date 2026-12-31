@@ -13,6 +13,7 @@ export function nativeModelEntries(instances) {
     // engine's private port, whose key is new at every load
     // whether reasoning_effort "none" really turns thinking off: the engine's own answer, left out when it gave none
     const canDisable = i.metrics?.engine?.reasoning?.can_disable;
+    const reasoningOptions = i.metrics?.engine?.reasoning_options;
     const video = i.metrics?.engine?.video === true;
     const entry = {
       id: i.apiModelId,
@@ -25,6 +26,7 @@ export function nativeModelEntries(instances) {
       },
       ...(n_ctx ? { context_length: n_ctx } : {}),
       ...(typeof canDisable === 'boolean' ? { reasoning: { can_disable: canDisable } } : {}),
+      ...(Array.isArray(reasoningOptions) && reasoningOptions.length ? { reasoning_options: reasoningOptions } : {}),
       meta: { instanceId: i.id, gpus: i.gpus, label: i.label, aliases: i.aliases, ...(n_ctx ? { n_ctx } : {}) },
     };
     rows.push(entry);

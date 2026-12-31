@@ -5856,6 +5856,34 @@ class Service:
             return self.family != "muse"
         return True if "enable_thinking" in (getattr(self.template, "source", "") or "") else None
 
+    def reasoning_metadata(self) -> dict:
+        """Public model metadata shared by the headless API and the desktop host."""
+        can_disable = self.thinking_can_disable()
+        if can_disable is None:
+            return {}
+
+        # Advertise distinct request values, without aliases that render the same prompt.
+        levels = {
+            "qwen4": ["none", "low", "high", "xhigh"],
+            "inkling2": ["none", "minimal", "low", "medium", "high", "xhigh"],
+            "nemochonk": ["none", "low", "high", "max"],
+            "muse": ["low", "medium", "high", "xhigh"],
+            "deepseek41": ["none", "low", "medium", "high", "max"],
+        }.get(self.family)
+        if self.family in ("hy4", "hy4-flash"):
+            levels = ["none", "high"]
+            if getattr(self.template, "_hy4_supports_max", False):
+                levels.append("max")
+        if self.family is None and "resolved_reasoning_effort" in (getattr(self.template, "source", "") or ""):
+            levels = ["none", "low", "medium", "high"]
+
+        metadata = {"reasoning": {"can_disable": can_disable}}
+        if levels:
+            metadata["reasoning_options"] = [{"type": "effort", "values": levels}]
+        elif self.family == "ling32":
+            metadata["reasoning_options"] = [{"type": "toggle"}]
+        return metadata
+
     _force_text = None
     wrap_up = None          # the family's own wrap-up of a thinking budget (set_family); None: the Qwen form's
 
@@ -7120,9 +7148,7 @@ class Service:
         engine["vram_idle_resize"] = True
         if self.has_video():
             engine["video"] = True
-        can_disable = self.thinking_can_disable()
-        if can_disable is not None:                     # the app's own GET /v1/models reads it here
-            engine["reasoning"] = {"can_disable": can_disable}
+        engine.update(self.reasoning_metadata())        # the app's own GET /v1/models reads this here
         if getattr(self.engine, "ling32_engine", False) is True:     # Ling-3.2-Air: the memory tier, experts per tier, the lookahead hit rate, tok/s (serve/ling32_kind.py)
             engine["ling32"] = ling32_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals, args=(getattr(self.engine, "spawn", None) or (None, []))[1])
         if getattr(self.engine, "nemochonk_engine", False) is True:   # NemoChonk-Nano-95B-A7B: the memory tier, experts per tier, tok/s (serve/nemochonk_kind.py)
@@ -10143,11 +10169,9 @@ def make_handler(svc: Service):
                              "meta": {"n_ctx": ctx, "llamaswap": {"max_output_tokens": cap}},
                              "architecture": {"input_modalities": ["text", "image"] if svc.has_vision() else ["text"],
                                               "output_modalities": ["text"]}}
-                    can_disable = svc.thinking_can_disable()
                     if svc.has_video():
                         model["architecture"]["input_modalities"].append("video")
-                    if can_disable is not None:
-                        model["reasoning"] = {"can_disable": can_disable}
+                    model.update(svc.reasoning_metadata())
                     if not loaded and (svc.idle_unload_s or getattr(svc.engine, "unloaded", False)):
                         model["status"] = {"value": "unloaded"}   # like llama-server's router: listed, loads on use
                         loaded = True
