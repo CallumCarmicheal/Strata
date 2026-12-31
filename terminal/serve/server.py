@@ -7134,7 +7134,7 @@ class Service:
 
     def _decode_video_media(self, media, fetched, cancel, retained):
         if not self.has_video():
-            raise ValueError("native MP4 requires an enabled vision.video setting, a Qwen4 video engine and reader, and FFmpeg")
+            raise ValueError("video_url (native MP4) requires an enabled vision.video setting, a Qwen4 video engine and reader, and FFmpeg")
         if sum(part["type"] == "video" for part in media) > video_api.MAX_CLIPS:
             raise ValueError("native video accepts at most two MP4 clips per request")
         while not self.video_preparation.acquire(timeout=0.25):
