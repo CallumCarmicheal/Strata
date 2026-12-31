@@ -62,7 +62,8 @@ test('real Harness keeps an entire large prompt through manual compaction and re
   };
   const document = 'SCRIPT:echo protected\n' + Array.from({ length: 1100 }, (_, i) => `${i} ${randomBytes(100).toString('hex')}`).join('\n');
   const hash = text => createHash('sha256').update(text).digest('hex');
-  const earlier = await run('SCRIPT:echo earlier\n' + 'Earlier removable text. '.repeat(500));
+  const earlierText = 'SCRIPT:echo earlier\n' + 'Earlier removable text. '.repeat(500);
+  const earlier = await run(earlierText);
   const earlierId = earlier.find(frame => frame.type === 'start').requestId;
   await bridge.changeContextProtection(chatId, earlierId, true);
   await bridge.changeContextProtection(chatId, `${earlierId}:assistant`, true);
@@ -88,11 +89,14 @@ test('real Harness keeps an entire large prompt through manual compaction and re
   bridge = newBridge();
   assert.deepEqual(bridge.contextProtection(chatId, [id]).protectedIds, [id]);
   await run('SCRIPT:echo after restart');
-  const modelInput = JSON.parse(worker.requests.at(-1).raw).messages;
-  const matching = modelInput.filter(message => message.role === 'user' && JSON.stringify(message.content).includes('SCRIPT:echo protected'));
-  assert.equal(matching.length, 1);
-  const content = matching[0].content;
-  assert.equal(hash(typeof content === 'string' ? content : content.map(block => block.text).join('')), hash(document));
+  const userTexts = () => JSON.parse(worker.requests.at(-1).raw).messages.filter(message => message.role === 'user')
+    .map(({ content }) => typeof content === 'string' ? content : content.map(block => block.text).join(''));
+  const matching = userTexts().filter(text => text.includes('SCRIPT:echo protected'));
+  assert.deepEqual(matching.map(hash), [hash(document)]);
+  assert.ok(!userTexts().includes(earlierText), 'the earlier prompt has already been compacted');
+  await bridge.changeContextProtection(chatId, earlierId, true);
+  await run('SCRIPT:echo after restoration');
+  assert.equal(userTexts().filter(text => text === earlierText).length, 1, 'restores the original once');
   await bridge.changeContextProtection(chatId, id, false);
   assert.deepEqual(bridge.contextProtection(chatId, [id]).protectedIds, []);
 });

@@ -6,6 +6,7 @@ import { argsOf } from '../goal-proof.mjs';
 import { NOTES, personWords, stillAsked } from '../task-continuity.mjs';
 import { clipMessage, countTokens, cutMiddle, estimateMessage, estimateTools, leftOut, tokenAt } from '../context-budget.mjs';
 import { HEAD, KEPT, optimizeContext, optimizerDefaults } from '../context-optimizer.mjs';
+import { pinnedEventTest } from '../context-protection.mjs';
 
 export const name = 'strata-compaction';
 export const inject = ['compaction', 'tokenMeter'];
@@ -46,7 +47,7 @@ export function guardPruner(pruner, limits = null) {
     const at = session.requestHeader?.()?.config, limit = limits?.[at?.provider]?.[at?.model];
     room = limit > 0 ? limit : 32_000;
     const nodes = session.surface.nodes.filter(seq => !storedPreview(session, session.eventAt(seq)));
-    return pruneSession.call(this, { surface: { nodes }, eventAt: seq => session.eventAt(seq), deriveEventMessage: e => { call = session.eventAt(e.sourceEventSeqs?.[0])?.data; return session.deriveEventMessage(e); }, append: (...args) => session.append(...args) });
+    return pruneSession.call(this, { id: session.id, surface: { nodes }, eventAt: seq => session.eventAt(seq), deriveEventMessage: e => { call = session.eventAt(e.sourceEventSeqs?.[0])?.data; return session.deriveEventMessage(e); }, append: (...args) => session.append(...args) });
   };
   pruner.pruneContent = function (blocks) {
     const first = blocks[0], cut = first?.type === 'text' && first.text.startsWith('<skill_content name="') && first.text.length <= room ? null : pruneContent.call(this, blocks);
@@ -102,7 +103,8 @@ export function carriedFacts(session, room = 3000, stays = [], placeOf = () => u
   const textOf = message => String(message.content?.find(block => block?.type === 'text')?.text ?? ''), wordsOf = message => personWords(textOf(message)).trim();
   /** The words of a message, in front of them the first wish of the talk that came along with it. */
   const wordsIn = message => [WISH.exec(textOf(message))?.[1].trim(), wordsOf(message)].filter(Boolean);
-  const alive = [...living(session)].sort((a, b) => a - b).map(seq => session.eventAt(seq));
+  const pinned = pinnedEventTest(session);
+  const alive = [...living(session)].filter(seq => !pinned?.(seq)).sort((a, b) => a - b).map(seq => session.eventAt(seq));
   const all = alive.filter(event => event?.type === 'user/message' && asked(session, event.data.source))
     .flatMap(event => wordsIn(event.data).map(text => ({ message: { ...event.data, content: [{ type: 'text', text }] }, seq: event.seq, text })));
   // The first request, of the chat or of its newest task, often holds the rules for all that follows: it stays beside the newest three. Behind one as short as a greeting the next stays too.
@@ -159,10 +161,14 @@ export function carryFacts(engine, meter, limits = null, placeOf = undefined, jo
     let text = '';
     try {
       const session = agent.session, { provider, model } = session.requestHeader()?.config ?? {}, limit = limits?.[provider]?.[model], { nodes, totalTokens } = meter.measure(session);
-      const going = new Set(input.messages), goes = nodes.filter(node => going.has(session.deriveEventMessage(session.eventAt(node.seq))));
+      const going = new Set(input.messages.filter(message => message.role !== 'system'));
+      const goes = nodes.filter(node => going.has(session.deriveEventMessage(session.eventAt(node.seq))));
+      const shadowedTokens = goes.reduce((sum, node) => sum + node.tokens, 0);
       // A quarter of the limit. What stays behind the summary may leave less: a huge last message was refused for these lines.
-      const free = limit - totalTokens + goes.reduce((sum, node) => sum + node.tokens, 0);
+      const free = limit - totalTokens + shadowedTokens;
       text = carriedFacts(session, limit > 0 ? Math.min(Math.round(limit / 4), Math.max(300, free)) : 3000, nodes.filter(node => !goes.includes(node)).map(node => session.eventAt(node.seq)), placeOf, jobsOf);
+      // During overflow recovery the optional quotes must leave room for the Harness's checkpoint framing and a smaller replacement.
+      if (text && overflow.getStore() === agent && meter.estimateMessage({ role: 'user', content: [...result.summary, { type: 'text', text: KEPT + text }] }) + MIN_SUMMARY_TOKENS >= shadowedTokens) text = '';
     } catch { /* the summary stands alone on an unknown log */ }
     return text ? { ...result, summary: [...result.summary, { type: 'text', text: KEPT + text }] } : result;
   };

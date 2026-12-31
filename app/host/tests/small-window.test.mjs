@@ -126,7 +126,10 @@ test('a result that the model sees as a short preview is not cut after a refused
   const rows = Array.from({ length: 400 }, (_, i) => (i === 200 ? 'not ok 200 - order 77 was lost' : `ok ${i} - this order is kept`)).join('\n'), log = [];
   for (const [id, text] of [['a', rows], ['b', 'plain words '.repeat(900)]]) log.push({ seq: log.length, type: 'tool/call', data: { name: 'bash', callId: id, arguments: '{"command":"node --test"}' } }, { seq: log.length + 1, type: 'tool/result', sourceEventSeqs: [log.length], data: { message: { id, role: 'tool', toolCallId: id, content: [{ type: 'text', text }] } } });
   const session = { id: 's', log, surface: { nodes: log.map(e => e.seq) }, eventAt: seq => log[seq], deriveEventMessage: e => e.data.message, requestHeader: () => ({ tools: [{ name: 'result_range' }] }) }, asked = [];
-  const pruner = { pruneContent: () => null, pruneSession(s) { asked.push(...s.surface.nodes); } }; guardPruner(pruner); pruner.pruneSession(session);
+  const pruner = { pruneContent: () => null, pruneSession(s) {
+    assert.equal(s.id, session.id, 'the Harness uses this ID to look up protected tool results');
+    asked.push(...s.surface.nodes);
+  } }; guardPruner(pruner); pruner.pruneSession(session);
   assert.deepEqual(asked, [0, 2, 3]);
 });
 
