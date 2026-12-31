@@ -70,17 +70,20 @@ try {
   const provider = await post('/api/model-providers', { kind: 'custom', name: 'Local smoke fixture', baseUrl: worker.url,
     protocol: 'openai-chat', apiKey: '', models: [{ id: 'scripted-model', name: 'Scripted', contextMax: 262144 }] });
   const remoteModel = { connectionId: provider.connections[0].id, modelId: 'scripted-model' };
+  let turn = 0;
   const chat = async (message, protectContext = false) => {
-    const response = await send('/api/chat/stream', { sessionId, message, remoteModel, protectContext, mode: 'bypass' });
+    const requestId = `req_packaged-${++turn}`;
+    const response = await send('/api/chat/stream', { sessionId, requestId, message, remoteModel, protectContext, mode: 'bypass' });
     assert.equal(response.status, 200, `Chat request failed: ${response.status}`);
     const frames = (await response.text()).trim().split('\n').filter(Boolean).map(JSON.parse);
     assert.equal(frames.some(frame => frame.type === 'error'), false, JSON.stringify(frames.filter(frame => frame.type === 'error')));
+    assert.equal(frames.find(frame => frame.type === 'start' && frame.agent)?.requestId, requestId, JSON.stringify(frames));
     return frames;
   };
   const input = 'SCRIPT:echo protected\n  Packaged check.  \n';
   const parsed = parseContextProtection('/nocompact\n' + input, false);
   const frames = await chat(parsed.text, parsed.protectContext);
-  const requestId = frames.find(frame => frame.type === 'prompt-admitted')?.requestId;
+  const requestId = frames.find(frame => frame.type === 'start' && frame.agent)?.requestId;
   assert.ok(requestId);
   assert.deepEqual((await post('/api/chat/context-protection', { sessionId, requestIds: [requestId] })).protectedIds, [requestId]);
   const toolNames = worker.requests.findLast(request => request.toolNames.length)?.toolNames ?? [];
