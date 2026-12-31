@@ -116,7 +116,10 @@ function Check-Api {
         $digest = Existing-Hash $target
         if ($null -eq $digest -and $null -ne $file.beforeSha256) { return 'Target missing' }
         if ($digest -eq $file.beforeSha256) { 'Compatible' }
-        elseif ($digest -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-SourceBytes $file)))) { 'Already applied' }
+        elseif ($digest -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData((Get-SourceBytes $file)))) {
+            # The official updater can leave an added CRC module beside the restored stock files.
+            if ($null -ne $file.beforeSha256) { 'Already applied' }
+        }
         else { return 'Conflict' }
     }
     if (@($states | Select-Object -Unique).Count -ne 1) { return 'Conflict' }
@@ -259,6 +262,7 @@ $stageHost = Join-Path $stage 'host'
 if ($build.version -ne $version -or (($build.features | Sort-Object) -join ',') -ne (($Feature | Sort-Object) -join ',')) { throw 'Build this version with exactly the features selected for deployment.' }
 if (!(Check-Tree $stageHost $build.host) -or $build.patchHash -ne (Hash $patch)) { throw 'The staged build failed verification.' }
 $files = @()
+$retainedApi = @()
 if ($Feature -contains 'Context') {
     if ($harnessStatus -notin 'Compatible','Already applied' -or (Check-Harness (Join-Path $stage 'harness')) -ne 'Already applied') { throw "Harness patch verification failed: $harnessStatus" }
     $files = @($manifest.context.files)
@@ -269,9 +273,12 @@ if ($Feature -contains 'Api') {
     if (($expectedApi -join "`n") -cne ($stagedApi -join "`n")) { throw 'The staged API file list does not match the manifest.' }
     foreach ($file in $build.api) {
         if ((Hash (Get-Target $file $stage)) -ne $file.afterSha256) { throw 'The staged server files failed verification.' }
-        if ((Existing-Hash (Get-Target $file)) -notin @($file.beforeSha256, $file.afterSha256)) { throw "The installed file differs from the supported version: $($file.path)." }
+        $installedHash = Existing-Hash (Get-Target $file)
+        if ($installedHash -notin @($file.beforeSha256, $file.afterSha256)) { throw "The installed file differs from the supported version: $($file.path)." }
+        # Keep an exact-match, pre-existing added file out of the transaction so rollback preserves it.
+        if ($null -ne $file.beforeSha256 -or $installedHash -ne $file.afterSha256) { $files += $file }
+        else { $retainedApi += $file }
     }
-    $files += @($build.api)
 }
 $pending = @($files | Where-Object { (Existing-Hash (Get-Target $_)) -ne $_.afterSha256 })
 if ((Check-Tree $hostDir $build.host) -and !$pending.Count) { Write-Output 'Already applied'; return }
@@ -318,7 +325,8 @@ try {
         Set-HostFiles $incoming $journal.beforeHost $journal.afterHost
     }
     if (!$journal.hostInPlace) { Move-Directory $incoming $hostDir }
-    if (!(Check-Tree $hostDir $journal.afterHost) -or ($Feature -contains 'Context' -and (Check-Harness $harness) -ne 'Already applied') -or ($files | Where-Object { (Hash (Get-Target $_)) -ne $_.afterSha256 })) { throw 'Deployed files failed verification.' }
+    $verifiedFiles = $files + $retainedApi
+    if (!(Check-Tree $hostDir $journal.afterHost) -or ($Feature -contains 'Context' -and (Check-Harness $harness) -ne 'Already applied') -or ($verifiedFiles | Where-Object { (Existing-Hash (Get-Target $_)) -ne $_.afterSha256 })) { throw 'Deployed files failed verification.' }
     $journal.status = 'Applied'
     Write-Json $journal $journalPath
 } catch {

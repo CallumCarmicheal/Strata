@@ -93,6 +93,22 @@ try {
     if (!$failed) { throw 'A changed server file was replaced.' }
     [IO.File]::WriteAllBytes($server, $original)
     Verify 'Compatible'
+    $added = $manifest.api.files | Where-Object { $null -eq $_.beforeSha256 } | Select-Object -First 1
+    $addedFile = Join-Path (Join-Path $install $added.root) $added.path
+    Copy-Item -LiteralPath (Join-Path (Join-Path $StageRoot $added.root) $added.path) -Destination $addedFile
+    $addedHash = (Get-FileHash -LiteralPath $addedFile).Hash
+    Verify 'Compatible'
+    $id = Deploy
+    Verify 'Already applied'
+    & $script -Action Restore -InstallRoot $install -DeploymentId $id
+    Verify 'Compatible'
+    if ((Get-FileHash -LiteralPath $addedFile).Hash -ne $addedHash) { throw 'Restore changed a pre-existing CRC module.' }
+    Add-Content -LiteralPath $addedFile -Value '# unexpected leftover'
+    if ((& $script -Action Test -InstallRoot $install).Api -ne 'Conflict') { throw 'An unexpected leftover module was not reported.' }
+    $blocked = $false
+    try { $null = Deploy } catch { $blocked = $true }
+    if (!$blocked) { throw 'An unexpected leftover module was replaced.' }
+    Remove-Item -LiteralPath $addedFile
     $target = Join-Path $harness $manifest.context.files[0].path
     Add-Content -LiteralPath $target -Value '// changed file'
     Verify 'Conflict'

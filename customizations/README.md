@@ -33,13 +33,15 @@ Run the commands from the repo root. Use the path to the official app installati
 
 ```powershell
 $app = 'N:\ai\Strata'
-$stage = Join-Path $env:TEMP 'strata-0244-custom-stage'
+$stage = Join-Path $env:TEMP 'strata-0247-custom-stage'
 ./customizations/CustomStrata.ps1 -Action Test -InstallRoot $app
 ./customizations/CustomStrata.ps1 -Action Build -InstallRoot $app -StageRoot $stage -Feature Context,Browser,Api
 ./customizations/CustomStrata.ps1 -Action Apply -InstallRoot $app -StageRoot $stage -Feature Context,Browser,Api -DryRun
 ```
 
 `Test` checks the app version and the pinned Harness separately, including package versions, original and patched SHA-256 hashes, and a forward or reverse `git apply --check`. A changed version or file hash requires review and testing before updating the manifest. `Build` copies the Harness into staging before applying its patch. The originals are preserved in the official bundle and in each deployment backup. [Compatibility manifest](/N:/Programming/Strata/MyStrata/customizations/manifest.json) · [Harness patch](/N:/Programming/Strata/MyStrata/customizations/patches/context-protection-v1.patch)
+
+An official update can leave the CRC `video.py` module beside stock server files. Deployment can reuse that module when its checksum matches the staged build. Rollback preserves the pre-existing copy.
 
 After the dry run passes, close Strata and repeat `Apply` without `-DryRun`. Save the deployment ID. The script records the source commit, patch digest, feature selection, original hashes, and timestamp under the installation's `.custom-strata` directory. It verifies the staged payload before replacing resources. An interrupted apply can be recovered through `Restore` with the recorded ID. Apply and restore touch the host, three Harness modules and, with `Api`, `control/serve/server.py`, `control/serve/frontend.py` and the added `control/serve/video.py`. The manifest pins the official files it may replace. Refresh those hashes after merging an updated release. Your data, model directory, desktop executable, and official updater are outside the replacement set.
 
