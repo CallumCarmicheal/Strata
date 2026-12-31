@@ -22,4 +22,5 @@ import files from '../locales/files-en.json';
 import hist from '../locales/hist-en.json';
 import live from '../locales/live-en.json';
 import words from '../locales/words-en.json';
-export default { ...base, ...tune, ...tools, ...fix, ...gh, ...ui, ...engine, ...pick, ...df2, ...upd, ...r3, ...pic, ...gui, ...sav, ...net, ...dmg, ...guic, ...fixa, ...gtui, ...files, ...hist, ...live, ...words } as Record<string, string>;
+import crc from '../locales/crc-en.json';
+export default { ...base, ...tune, ...tools, ...fix, ...gh, ...ui, ...engine, ...pick, ...df2, ...upd, ...r3, ...pic, ...gui, ...sav, ...net, ...dmg, ...guic, ...fixa, ...gtui, ...files, ...hist, ...live, ...words, ...crc } as Record<string, string>;
