@@ -2,7 +2,7 @@
 
 The `crc` branch adds Windows desktop and local API features to Strata `v0.2.47`. Custom desktop builds display `v0.2.47-crc`.
 
-The [v0.2.47 Windows preview](https://github.com/CallumCarmicheal/Strata/releases/tag/v0.2.47-crc-preview.1) includes the host, API, and Qwen4 engine patches for NVIDIA SM 8.6. It applies to an existing Strata v0.2.47 Windows x64 installation. The release includes the ZIP checksum and instructions for installing and rolling back.
+The [v0.2.47-crc Windows release](https://github.com/CallumCarmicheal/Strata/releases/tag/v0.2.47-crc) includes the host, API, and Qwen4 engine patches for a single NVIDIA SM 8.6 GPU. It applies to an existing Strata v0.2.47 Windows x64 installation. Download the ZIP and its SHA-256 checksum from the release.
 
 ### Qwen4 API and model controls
 
@@ -21,7 +21,7 @@ The [v0.2.47 Windows preview](https://github.com/CallumCarmicheal/Strata/release
 - **Separate browser window.** Detach the visual browser while the embedded preview stays live. Both views use the same Chrome session, tabs, and cookies.
 - **Pictures, memories, and tools.** The fixed per-message picture count cap is removed. Manage saved memories by folder on the Memories page, or set the file tools to read-only in Settings.
 
-[Windows preview install and rollback](customizations/preview/README.md) · [Build and deployment guide](customizations/README.md)
+[Windows release install and rollback](customizations/preview/README.md) · [Build and deployment guide](customizations/README.md)
 
 <hr />
 

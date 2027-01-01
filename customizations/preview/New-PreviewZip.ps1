@@ -12,7 +12,7 @@ $engine = (Resolve-Path -LiteralPath $EngineRoot).ProviderPath
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 $customizations = Join-Path $repo 'customizations'
 $manifest = Get-Content -LiteralPath (Join-Path $customizations 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-$name = "Strata-$($manifest.strataVersion)-crc-preview.1-windows-x64-cuda-sm86"
+$name = "Strata-$($manifest.strataVersion)-crc-windows-x64-cuda-sm86"
 $bundle = Join-Path $output $name
 $zip = "$bundle.zip"
 if ((Test-Path -LiteralPath $bundle) -or (Test-Path -LiteralPath $zip) -or

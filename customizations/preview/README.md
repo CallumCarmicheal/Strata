@@ -1,10 +1,10 @@
-# Strata CRC Windows Preview 1
+# Strata CRC Windows Release
 
 This patch kit supports an existing **Strata v0.2.47 Windows x64** installation and a prepared **Qwen4 GGUF** model. The binaries target NVIDIA **SM 8.6**.
 
-The preview adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, the classic Models layout, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.47 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
+The release adds native MP4 to the OpenAI-compatible API, live expert-cache controls, persistent message pins, the classic Models layout, and the detachable visual browser. It includes the CRC engine and vision reader. Install the stock desktop app separately. [Strata v0.2.47 installer](https://github.com/Niko1221/Strata/releases/tag/v0.2.47)
 
-The preview UI uses system fonts.
+The bundled UI uses system fonts.
 
 ## Install
 
@@ -22,7 +22,7 @@ $model = 'C:\path\to\strata-qwen4-model.json'
 
 Save the **Preview deployment ID** printed by the script. It records the previous app files and model settings below the installation's `.custom-strata` directory. Start Strata and load the selected model.
 
-## Use the preview
+## Use the release
 
 - In Models, choose **Max VRAM target** before loading to enable live resizing. **Apply live target** requests a temporary budget. **Recheck VRAM** waits for idle slots and regrows the cache toward its loaded capacity as VRAM becomes available.
 - The desktop API typically listens at `http://localhost:47831/v1`. Use the app's active port if you changed it. Check `GET /v1/models` for `architecture.input_modalities` containing `video`.
